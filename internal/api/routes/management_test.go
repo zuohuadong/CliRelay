@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 444; got != want {
+	if got, want := len(routes), 445; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -602,6 +602,7 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/xai-auth-url",
 		"GET /v0/management/devin-auth-url",
 		"GET /v0/management/devin-oauth-callback",
+		"GET /v0/management/public/devin/oauth-callback",
 		"POST /v0/management/devin-oauth-import",
 		"GET /v0/management/ws-auth",
 		"PATCH /v0/management/ampcode/force-model-mappings",

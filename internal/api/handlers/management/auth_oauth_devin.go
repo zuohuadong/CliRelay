@@ -27,7 +27,9 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const devinCallbackPath = "/devin-oauth-callback"
+// devinCallbackPath is where app.devin.ai sends the browser back. It lives in
+// the public group: the redirect carries a code and state, not a management key.
+const devinCallbackPath = "/v0/management/public/devin/oauth-callback"
 
 // devinService builds the auth service with the operator's proxy settings applied.
 func (h *Handler) devinService() *devinauth.DevinAuthService {

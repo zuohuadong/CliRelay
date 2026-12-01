@@ -33,6 +33,11 @@ func registerPublicManagementRoutes(engine *gin.Engine, h *managementhandlers.Ha
 		pub.GET("/usage/chart-data", usageLogs.GetPublicUsageChartData)
 		pub.POST("/usage/chart-data", usageLogs.GetPublicUsageChartData)
 		pub.POST("/usage/summary", h.GetPublicUsageSummary)
+		// Devin's browser login returns here. It is public by necessity — the
+		// browser carries a code and a state, not a management key — and the
+		// state is what authorises it: only a session this server started can
+		// redeem the code, because the PKCE verifier never left the server.
+		pub.GET("/devin/oauth-callback", h.HandleDevinOAuthCallback)
 		registerPublicBillingRoutes(pub, h)
 	}
 }

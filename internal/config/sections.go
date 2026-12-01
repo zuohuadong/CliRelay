@@ -281,6 +281,23 @@ func (a AntigravityConfig) ParsedTOSPauseWindow() (time.Duration, bool) {
 	return parsed, true
 }
 
+// DevinConfig configures provider-wide Devin / Cognition request behavior.
+type DevinConfig struct {
+	// SensitiveWords is a list of words to obfuscate with zero-width characters
+	// in the system prompt. Empty by default for the same reason as Antigravity:
+	// invisible characters are a detectable evasion signal.
+	SensitiveWords []string `yaml:"sensitive-words,omitempty" json:"sensitive-words,omitempty"`
+
+	// BaseURL overrides the Codeium/Devin reasoning endpoint
+	// (default https://server.codeium.com).
+	BaseURL string `yaml:"base-url,omitempty" json:"base-url,omitempty"`
+
+	// ClientVersion overrides the client version the wire metadata declares
+	// (default: the Devin CLI build this line tracks). Leave empty to keep
+	// tracking it in code.
+	ClientVersion string `yaml:"client-version,omitempty" json:"client-version,omitempty"`
+}
+
 // CloakConfig configures request cloaking for non-Claude-Code clients.
 // Cloaking disguises API requests to appear as originating from the official Claude Code CLI.
 type CloakConfig struct {

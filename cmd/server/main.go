@@ -52,6 +52,7 @@ type cliModeOptions struct {
 	iflowCookie      bool
 	antigravityLogin bool
 	kimiLogin        bool
+	devinLogin       bool
 	xaiLogin         bool
 	tuiMode          bool
 	standalone       bool
@@ -82,6 +83,7 @@ func main() {
 	var oauthCallbackPort int
 	var antigravityLogin bool
 	var kimiLogin bool
+	var devinLogin bool
 	var xaiLogin bool
 	var projectID string
 	var vertexImport string
@@ -102,6 +104,7 @@ func main() {
 	flag.IntVar(&oauthCallbackPort, "oauth-callback-port", 0, "Override OAuth callback port (defaults to provider-specific port)")
 	flag.BoolVar(&antigravityLogin, "antigravity-login", false, "Login to Antigravity using OAuth")
 	flag.BoolVar(&kimiLogin, "kimi-login", false, "Login to Kimi using OAuth")
+	flag.BoolVar(&devinLogin, "devin-login", false, "Login to Devin / Cognition using OAuth")
 	flag.BoolVar(&xaiLogin, "xai-login", false, "Login to xAI using OAuth")
 	flag.StringVar(&projectID, "project_id", "", "Project ID (Gemini only, not required)")
 	flag.StringVar(&configPath, "config", DefaultConfigPath, "Configure File Path")
@@ -503,6 +506,7 @@ func main() {
 		iflowCookie:      iflowCookie,
 		antigravityLogin: antigravityLogin,
 		kimiLogin:        kimiLogin,
+		devinLogin:       devinLogin,
 		xaiLogin:         xaiLogin,
 		tuiMode:          tuiMode,
 		standalone:       standalone,
@@ -533,6 +537,8 @@ func runSelectedMode(cfg *config.Config, configFilePath string, options *cmd.Log
 		cmd.DoIFlowCookieAuth(cfg, options)
 	case mode.kimiLogin:
 		cmd.DoKimiLogin(cfg, options)
+	case mode.devinLogin:
+		cmd.DoDevinLogin(cfg, options)
 	case mode.xaiLogin:
 		cmd.DoXAILogin(cfg, options)
 	default:

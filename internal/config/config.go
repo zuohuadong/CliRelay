@@ -130,6 +130,9 @@ type Config struct {
 	// Antigravity configures provider-wide Antigravity request behavior.
 	Antigravity AntigravityConfig `yaml:"antigravity" json:"antigravity"`
 
+	// Devin configures provider-wide Devin / Cognition request behavior.
+	Devin DevinConfig `yaml:"devin" json:"devin"`
+
 	// Routing controls credential selection behavior.
 	Routing RoutingConfig `yaml:"routing" json:"routing"`
 

@@ -316,6 +316,16 @@ quota-exceeded:
 # The Antigravity client identity (User-Agent with its Hub release and build
 # changelist) follows the release the Hub ships and needs no configuration.
 
+# Devin / Cognition provider behavior.
+# Enable it by signing a Devin CLI account in (`-devin-login`) or by importing a
+# `devin-session-token$...` credential; requests then go to
+# https://server.codeium.com over Connect-RPC.
+# devin:
+#   sensitive-words:             # optional zero-width obfuscation, off by default
+#     - "..."
+#   base-url: ""                 # override the reasoning endpoint
+#   client-version: ""            # override the client version in wire metadata
+
 # Routing strategy for selecting credentials when multiple match.
 # The first start stores this section in the database and removes it from this
 # file. From then on edit routing on the Channel Groups page of the management

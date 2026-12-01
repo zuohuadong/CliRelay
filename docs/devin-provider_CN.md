@@ -85,6 +85,11 @@ Devin"。本行的改动见 `patches/codeProxy-devin-add-account.patch`（分支
 在面板改动合并前，仍然可以：CLI `-devin-login` 后由面板上传 `devin-*.json`，或调用
 `POST /v0/management/devin-oauth-import`。
 
+镜像构建时若 GitHub codeload 不可达（`git clone` 卡在
+`OpenSSL SSL_read: unexpected eof`），可以先把面板源码检出到构建上下文的
+`_panel_local/`，用改成 `COPY _panel_local/ /src/frontend/` 的临时 Dockerfile 构建；
+产物与常规构建一致，`panel-meta.json` 仍如实记录 `ref` / `commit`。
+
 ## 5. 已知取舍（相对上游）
 
 | 上游有 | 本行 | 原因 |

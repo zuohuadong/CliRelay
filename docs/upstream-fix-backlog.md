@@ -151,6 +151,27 @@ Three places now agree on the same set:
 one (`parseRetryDelayWithHeaders`); the classification only decides *whether* the
 attempt is retried.
 
+Classification alone was not enough for a streamed turn. The upstream announces
+the output item before it writes anything into it —
+
+    response.created -> response.output_item.added -> error
+
+— and the bootstrap buffering that makes a rejection retryable treated the
+announcement as real output, releasing the handshake and committing the attempt.
+Release now requires content: a text, reasoning or tool-argument delta with a
+non-empty value, a finished item, or a terminal success. Measured on this
+deployment, same ten-minute window, `gpt-6.2-sol`:
+
+| probes | before | after |
+| --- | --- | --- |
+| streamed, 20 | 9 of 15 succeeded (the six failures returned the error frame mid-stream) | 20 of 20 |
+| non-stream, 20 | 7 of 10 | 19 of 20 |
+
+Non-streamed turns still surface the last refusal once the retries are spent;
+those retries are the scheduler's, so `request-retry` / `max-retry-interval`
+decide how many. `server_error` is the code the client gets in that case, which
+Codex retries on its own.
+
 ## Codex client identity: 0.172.0, and Version must pair with User-Agent
 
 Upstream ChatGPT rejects a request whose `Version` header and `User-Agent` do not

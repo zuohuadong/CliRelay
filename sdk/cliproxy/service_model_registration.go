@@ -277,6 +277,14 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) {
 	case "iflow":
 		models = sdkmodelcatalog.StaticModelDefinitionsByChannel("iflow")
 		models = applyExcludedModels(models, excluded)
+	case "devin":
+		// The catalog is the one the Devin CLI reads for itself; there is no
+		// per-account listing endpoint to ask, so the static table is the truth
+		// and the tenant model library can still add to it.
+		models = sdkmodelcatalog.StaticModelDefinitionsByChannel("devin")
+		catalogRows, mappedOwners := oauthCatalogScope(a)
+		models = appendOAuthProviderModelConfigs(models, provider, authKind, catalogRows, mappedOwners)
+		models = applyExcludedModels(models, excluded)
 	case "kimi":
 		// Live discovery so a model Moonshot ships today is routable today; the
 		// tenant model library still supplements it, because the coding gateway

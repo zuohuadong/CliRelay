@@ -1,0 +1,686 @@
+package executor
+
+// Devin / Cognition executor.
+//
+// The upstream is a Connect-RPC service in front of Cognition's models: the
+// request is a protobuf GetChatMessage (see devin_wire.go), the response is a
+// stream of protobuf frames. Neither side speaks a JSON chat protocol, so this
+// executor translates in two hops:
+//
+//	client protocol --(existing translators)--> Gemini body
+//	Gemini body --(devin_payload.go)--> Devin prompts --> protobuf frames
+//	Devin frames --(here)--> Gemini chunks --(existing translators)--> client
+//
+// Reusing the Gemini body as the hinge is what keeps this file about the Devin
+// protocol instead of re-implementing four client protocols.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
+	coreusage "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/usage"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
+	log "github.com/sirupsen/logrus"
+)
+
+// DevinExecutor serves the Devin / Cognition provider.
+type DevinExecutor struct {
+	cfg *config.Config
+}
+
+// NewDevinExecutor creates a Devin executor.
+func NewDevinExecutor(cfg *config.Config) *DevinExecutor {
+	return &DevinExecutor{cfg: cfg}
+}
+
+// Identifier returns the provider key handled by this executor.
+func (e *DevinExecutor) Identifier() string { return "devin" }
+
+// PrepareRequest decorates the request with the Connect-RPC headers the shipping
+// client sends.
+func (e *DevinExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Auth) error {
+	if req == nil {
+		return nil
+	}
+	token, _, _ := devinAuthCredentials(auth)
+	if token != "" {
+		// The upstream authenticates the wire with "Basic <token>-<token>"; the
+		// session token also travels inside the protobuf metadata (field 1.3).
+		req.Header.Set("Authorization", "Basic "+token+"-"+token)
+	}
+	req.Header.Set("Content-Type", "application/connect+proto")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	req.Header.Set("Accept", "*/*")
+	if req.Header.Get("Sentry-Trace") == "" {
+		req.Header.Set("Sentry-Trace", devinSentryTrace())
+	}
+	// The CLI suppresses the User-Agent entirely; an empty value stops net/http
+	// from injecting "Go-http-client/1.1".
+	req.Header["User-Agent"] = []string{""}
+	if auth != nil {
+		util.ApplyCustomHeadersFromAttrs(req, auth.Attributes)
+	}
+	return nil
+}
+
+// HttpRequest injects credentials and executes the request.
+func (e *DevinExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth, req *http.Request) (*http.Response, error) {
+	if req == nil {
+		return nil, fmt.Errorf("devin executor: request is nil")
+	}
+	if ctx == nil {
+		ctx = req.Context()
+	}
+	httpReq := req.WithContext(ctx)
+	if err := e.PrepareRequest(httpReq, auth); err != nil {
+		return nil, err
+	}
+	return http.DefaultClient.Do(httpReq)
+}
+
+// Refresh is a no-op: a Devin OAuth sign-in yields a permanent session token
+// with no refresh token, so there is nothing to renew.
+func (e *DevinExecutor) Refresh(_ context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
+	return auth, nil
+}
+
+// CountTokens is not offered by the upstream.
+func (e *DevinExecutor) CountTokens(context.Context, *cliproxyauth.Auth, cliproxyexecutor.Request, cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	return cliproxyexecutor.Response{}, statusErr{code: http.StatusNotImplemented, msg: "devin: countTokens is not supported upstream"}
+}
+
+// devinAuthCredentials reads the session token, upstream base URL and device seed
+// off the credential.
+func devinAuthCredentials(auth *cliproxyauth.Auth) (sessionToken, baseURL, deviceSeed string) {
+	baseURL = devinDefaultBaseURL
+	if auth == nil {
+		return "", baseURL, ""
+	}
+	read := func(keys ...string) string {
+		for _, key := range keys {
+			if auth.Attributes != nil {
+				if value := strings.TrimSpace(auth.Attributes[key]); value != "" {
+					return value
+				}
+			}
+			if auth.Metadata != nil {
+				if value, ok := auth.Metadata[key].(string); ok && strings.TrimSpace(value) != "" {
+					return strings.TrimSpace(value)
+				}
+			}
+		}
+		return ""
+	}
+	sessionToken = read("session_token", "api_key")
+	if custom := read("base_url"); custom != "" {
+		baseURL = custom
+	}
+	// The device fingerprint is derived from the account, so one credential keeps
+	// presenting the same device instead of a new one per request.
+	deviceSeed = read("user_id", "email", "user_name")
+	if deviceSeed == "" {
+		deviceSeed = auth.ID
+	}
+	return sessionToken, baseURL, deviceSeed
+}
+
+// configDevinBaseURL returns the operator override for the reasoning endpoint.
+func (e *DevinExecutor) configDevinBaseURL() string {
+	if e != nil && e.cfg != nil {
+		if custom := strings.TrimSpace(e.cfg.Devin.BaseURL); custom != "" {
+			return custom
+		}
+	}
+	return ""
+}
+
+// configClientVersion returns the operator override for the client version.
+func (e *DevinExecutor) configClientVersion() string {
+	if e != nil && e.cfg != nil {
+		return strings.TrimSpace(e.cfg.Devin.ClientVersion)
+	}
+	return ""
+}
+
+// sensitiveWordMatcher builds the obfuscation matcher from configuration. It is
+// nil unless devin.sensitive-words names something.
+func (e *DevinExecutor) sensitiveWordMatcher() *SensitiveWordMatcher {
+	if e == nil || e.cfg == nil {
+		return nil
+	}
+	return buildSensitiveWordMatcher(e.cfg.Devin.SensitiveWords)
+}
+
+// buildDevinUpstreamRequest encodes the body and the plan of one chat call.
+type devinUpstreamRequest struct {
+	url       string
+	body      []byte
+	modelUID  string
+	sessionID string
+}
+
+// prepareUpstream builds the framed protobuf request for a Gemini-style body.
+func (e *DevinExecutor) prepareUpstream(auth *cliproxyauth.Auth, model string, body []byte) (devinUpstreamRequest, error) {
+	sessionToken, baseURL, deviceSeed := devinAuthCredentials(auth)
+	if sessionToken == "" {
+		return devinUpstreamRequest{}, statusErr{code: http.StatusUnauthorized, msg: "devin: missing session token"}
+	}
+	if custom := e.configDevinBaseURL(); custom != "" {
+		baseURL = custom
+	}
+
+	promptReq := buildDevinPromptRequest(body)
+	if len(promptReq.Prompts) == 0 {
+		return devinUpstreamRequest{}, statusErr{code: http.StatusBadRequest, msg: "devin: request carries no prompt content"}
+	}
+	if promptReq.MaxTokens <= 0 {
+		if info := registry.GetDevinModelConfig()[strings.ToLower(model)]; info != nil && info.MaxCompletionTokens > 0 {
+			promptReq.MaxTokens = info.MaxCompletionTokens
+		}
+	}
+
+	sessionID := devinSessionID(authID(auth), body)
+	modelUID := devinModelUID(model, "", "")
+
+	payload := buildDevinGetChatMessage(devinRequestParams{
+		SessionToken:  sessionToken,
+		DeviceSeed:    deviceSeed,
+		ClientVersion: e.configClientVersion(),
+		ModelUID:      modelUID,
+		SystemPrompt:  promptReq.SystemPrompt,
+		Prompts:       promptReq.Prompts,
+		Tools:         promptReq.Tools,
+		Temperature:   promptReq.Temperature,
+		MaxTokens:     promptReq.MaxTokens,
+		SessionID:     sessionID,
+		CascadeID:     sessionID,
+		Matcher:       e.sensitiveWordMatcher(),
+	})
+
+	return devinUpstreamRequest{
+		url:       strings.TrimRight(baseURL, "/") + devinChatPath,
+		body:      wrapConnectEnvelope(payload),
+		modelUID:  modelUID,
+		sessionID: sessionID,
+	}, nil
+}
+
+func authID(auth *cliproxyauth.Auth) string {
+	if auth == nil {
+		return ""
+	}
+	return auth.ID
+}
+
+// Execute performs a non-streaming request.
+func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	execCtx := newExecutionContext(ctx, e.Identifier(), e.cfg, auth, req, opts, ExecutionOptions{
+		TargetFormat: sdktranslator.FromString("gemini"),
+	})
+	reporter := execCtx.Reporter()
+
+	body, _ := execCtx.TranslateRequestPair(req.Payload)
+	if applied, errThinking := thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), "gemini", e.Identifier()); errThinking == nil {
+		body = applied
+	}
+	body = execCtx.ApplyPayloadConfig(body, body)
+
+	upstream, err := e.prepareUpstream(auth, execCtx.BaseModel, body)
+	if err != nil {
+		reporter.trackFailure(execCtx.Context, &err)
+		return cliproxyexecutor.Response{}, err
+	}
+
+	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, upstream.url, bytes.NewReader(upstream.body))
+	if err != nil {
+		reporter.trackFailure(execCtx.Context, &err)
+		return cliproxyexecutor.Response{}, err
+	}
+	if err = e.PrepareRequest(httpReq, auth); err != nil {
+		reporter.trackFailure(execCtx.Context, &err)
+		return cliproxyexecutor.Response{}, err
+	}
+
+	httpResp, err := execCtx.HTTPClient(0).Do(httpReq)
+	if err != nil {
+		reporter.trackFailure(execCtx.Context, &err)
+		return cliproxyexecutor.Response{}, err
+	}
+	defer func() {
+		if errClose := httpResp.Body.Close(); errClose != nil {
+			log.Errorf("devin executor: close response body: %v", errClose)
+		}
+	}()
+	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		b := readUpstreamErrorBody(e.Identifier(), httpResp.Body)
+		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), string(b))
+		return cliproxyexecutor.Response{}, devinStatusErr(httpResp.StatusCode, httpResp.Header, b)
+	}
+
+	agg, errRead := readDevinFrames(httpResp.Body)
+	if errRead != nil {
+		reporter.trackFailure(execCtx.Context, &errRead)
+		return cliproxyexecutor.Response{}, errRead
+	}
+
+	geminiPayload := agg.geminiResponse(upstream.modelUID)
+	if agg.usage != nil {
+		reporter.publish(execCtx.Context, usageDetailFromDevin(agg.usage))
+	}
+	var param any
+	out := sdktranslator.TranslateNonStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, geminiPayload, &param)
+	return cliproxyexecutor.Response{Payload: []byte(out), Headers: httpResp.Header.Clone()}, nil
+}
+
+// ExecuteStream performs a streaming request.
+func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+	execCtx := newExecutionContext(ctx, e.Identifier(), e.cfg, auth, req, opts, ExecutionOptions{
+		TargetFormat:      sdktranslator.FromString("gemini"),
+		TranslateAsStream: true,
+	})
+	reporter := execCtx.Reporter()
+
+	body, _ := execCtx.TranslateRequestPair(req.Payload)
+	if applied, errThinking := thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), "gemini", e.Identifier()); errThinking == nil {
+		body = applied
+	}
+	body = execCtx.ApplyPayloadConfig(body, body)
+
+	upstream, err := e.prepareUpstream(auth, execCtx.BaseModel, body)
+	if err != nil {
+		reporter.trackFailure(execCtx.Context, &err)
+		return nil, err
+	}
+
+	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, upstream.url, bytes.NewReader(upstream.body))
+	if err != nil {
+		reporter.trackFailure(execCtx.Context, &err)
+		return nil, err
+	}
+	if err = e.PrepareRequest(httpReq, auth); err != nil {
+		reporter.trackFailure(execCtx.Context, &err)
+		return nil, err
+	}
+
+	httpResp, err := execCtx.HTTPClient(0).Do(httpReq)
+	if err != nil {
+		reporter.trackFailure(execCtx.Context, &err)
+		return nil, err
+	}
+	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		b := readUpstreamErrorBody(e.Identifier(), httpResp.Body)
+		if errClose := httpResp.Body.Close(); errClose != nil {
+			log.Errorf("devin executor: close response body: %v", errClose)
+		}
+		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), string(b))
+		return nil, devinStatusErr(httpResp.StatusCode, httpResp.Header, b)
+	}
+
+	out := make(chan cliproxyexecutor.StreamChunk)
+	go func() {
+		defer close(out)
+		defer func() {
+			if errClose := httpResp.Body.Close(); errClose != nil {
+				log.Errorf("devin executor: close response body: %v", errClose)
+			}
+		}()
+		var param any
+		var toolAccumulator devinToolAccumulator
+		for {
+			flag, payload, errRead := readConnectFrame(httpResp.Body)
+			if errRead != nil {
+				if errors.Is(errRead, io.EOF) || errors.Is(errRead, io.ErrUnexpectedEOF) {
+					break
+				}
+				reporter.publishFailure(execCtx.Context)
+				out <- cliproxyexecutor.StreamChunk{Err: errRead}
+				return
+			}
+			if flag&connectFlagEndStream != 0 {
+				break
+			}
+			frame, errFrame := parseDevinFrame(payload)
+			if errFrame != nil {
+				log.Debugf("devin executor: skipping undecodable frame: %v", errFrame)
+				continue
+			}
+			if frame.Usage != nil {
+				reporter.publish(execCtx.Context, usageDetailFromDevin(frame.Usage))
+			}
+			chunk, done := frame.geminiStreamChunk(upstream.modelUID, &toolAccumulator)
+			if chunk != nil {
+				lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, chunk, &param)
+				for i := range lines {
+					out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
+				}
+			}
+			if done {
+				break
+			}
+		}
+		// A tool-call turn ends without a textual stop frame: flush what the
+		// deltas accumulated so the client sees the calls it must run.
+		if tail := toolAccumulator.flushChunk(upstream.modelUID); tail != nil {
+			lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, tail, &param)
+			for i := range lines {
+				out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
+			}
+		}
+		lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, []byte("[DONE]"), &param)
+		for i := range lines {
+			out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
+		}
+	}()
+	return &cliproxyexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}, nil
+}
+
+// devinStatusErr maps an upstream refusal onto our status error, keeping the
+// retry hint when the upstream names one.
+func devinStatusErr(code int, header http.Header, body []byte) error {
+	message := strings.TrimSpace(string(body))
+	if period := devinQuotaPeriod(message); period != "" {
+		log.Warnf("devin executor: %s usage quota exhausted", period)
+	}
+	return statusErr{code: code, msg: message, headers: failureHeaders(header)}
+}
+
+// devinQuotaPeriod reports which account-wide quota window a message names.
+// Matching is narrow on purpose: the period word, "quota" and "exhausted" must
+// all appear, so generic rate limits stay on the short per-model path.
+func devinQuotaPeriod(message string) string {
+	lower := strings.ToLower(message)
+	if !strings.Contains(lower, "quota") || !strings.Contains(lower, "exhausted") {
+		return ""
+	}
+	switch {
+	case strings.Contains(lower, "weekly"):
+		return "weekly"
+	case strings.Contains(lower, "daily"):
+		return "daily"
+	default:
+		return ""
+	}
+}
+
+// devinAggregate accumulates a non-streaming answer.
+type devinAggregate struct {
+	text   strings.Builder
+	think  strings.Builder
+	tools  []devinToolCall
+	usage  *devinUsage
+	stop   uint64
+	letter []byte
+}
+
+// readDevinFrames drains the frame stream into one aggregate.
+func readDevinFrames(body io.Reader) (*devinAggregate, error) {
+	agg := &devinAggregate{}
+	var accumulator devinToolAccumulator
+	for {
+		flag, payload, err := readConnectFrame(body)
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				break
+			}
+			return nil, err
+		}
+		if flag&connectFlagEndStream != 0 {
+			break
+		}
+		frame, errFrame := parseDevinFrame(payload)
+		if errFrame != nil {
+			log.Debugf("devin executor: skipping undecodable frame: %v", errFrame)
+			continue
+		}
+		agg.text.WriteString(frame.ContentText)
+		agg.think.WriteString(frame.ThinkingText)
+		if frame.Usage != nil {
+			agg.usage = frame.Usage
+		}
+		if frame.StopReason != 0 {
+			agg.stop = frame.StopReason
+		}
+		accumulator.add(frame.ToolCallDeltas)
+	}
+	agg.tools = accumulator.calls()
+	return agg, nil
+}
+
+// geminiResponse renders the aggregate as a Gemini generateContent response.
+func (a *devinAggregate) geminiResponse(model string) []byte {
+	parts := make([]any, 0, 3)
+	if thinking := a.think.String(); thinking != "" {
+		parts = append(parts, map[string]any{"text": thinking, "thought": true})
+	}
+	if text := a.text.String(); text != "" {
+		parts = append(parts, map[string]any{"text": text})
+	}
+	for _, call := range a.tools {
+		parts = append(parts, map[string]any{"functionCall": map[string]any{
+			"name": call.Name,
+			"args": devinArgsObject(call.Arguments),
+		}})
+	}
+	if len(parts) == 0 {
+		parts = append(parts, map[string]any{"text": ""})
+	}
+	payload := map[string]any{
+		"candidates": []any{map[string]any{
+			"content":      map[string]any{"role": "model", "parts": parts},
+			"finishReason": "STOP",
+			"index":        0,
+		}},
+		"modelVersion": model,
+	}
+	if usage := devinUsageMap(a.usage); usage != nil {
+		payload["usageMetadata"] = usage
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return []byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP","index":0}]}`)
+	}
+	return encoded
+}
+
+// geminiStreamChunk renders one frame as a Gemini stream chunk. The boolean
+// reports that the stream is finished.
+func (f devinFrame) geminiStreamChunk(model string, accumulator *devinToolAccumulator) ([]byte, bool) {
+	parts := make([]any, 0, 2)
+	if f.ThinkingText != "" {
+		parts = append(parts, map[string]any{"text": f.ThinkingText, "thought": true})
+	}
+	if f.ContentText != "" {
+		parts = append(parts, map[string]any{"text": f.ContentText})
+	}
+	if len(f.ToolCallDeltas) > 0 {
+		// Tool calls are streamed as fragments; the whole call is emitted once the
+		// turn ends, so the client sees a complete, parseable call.
+		accumulator.add(f.ToolCallDeltas)
+	}
+	if len(parts) == 0 {
+		return nil, f.StopReason != 0 && f.StopReason != 10
+	}
+	payload := map[string]any{
+		"candidates": []any{map[string]any{
+			"content": map[string]any{"role": "model", "parts": parts},
+			"index":   0,
+		}},
+		"modelVersion": model,
+	}
+	if f.StopReason != 0 {
+		payload["candidates"].([]any)[0].(map[string]any)["finishReason"] = "STOP"
+	}
+
+	if usage := devinUsageMap(f.Usage); usage != nil {
+		payload["usageMetadata"] = usage
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, false
+	}
+	done := f.StopReason != 0 && f.StopReason != 10
+	return encoded, done
+}
+
+// devinUsageMap renders usage in the Gemini field names the translators read.
+func devinUsageMap(usage *devinUsage) map[string]any {
+	if usage == nil {
+		return nil
+	}
+	total := usage.PromptTokens + usage.CompletionTokens
+	out := map[string]any{
+		"promptTokenCount":     usage.PromptTokens,
+		"candidatesTokenCount": usage.CompletionTokens,
+		"totalTokenCount":      total,
+	}
+	if usage.CachedTokens > 0 {
+		out["cachedContentTokenCount"] = usage.CachedTokens
+	}
+	return out
+}
+
+// usageDetailFromDevin converts upstream accounting into the usage reporter's shape.
+func usageDetailFromDevin(usage *devinUsage) coreusage.Detail {
+	return coreusage.Detail{
+		InputTokens:      usage.PromptTokens,
+		OutputTokens:     usage.CompletionTokens,
+		TotalTokens:      usage.PromptTokens + usage.CompletionTokens,
+		CachedTokens:     usage.CachedTokens,
+		CacheReadTokens:  usage.CachedTokens,
+		CacheWriteTokens: usage.CacheWriteTokens,
+		CacheReported:    usage.CachedTokens > 0 || usage.CacheWriteTokens > 0,
+	}
+}
+
+// devinToolAccumulator stitches streamed tool-call fragments into whole calls.
+type devinToolAccumulator struct {
+	order []string
+	byKey map[string]*devinToolCall
+}
+
+func (a *devinToolAccumulator) add(deltas []devinToolCallDelta) {
+	for _, delta := range deltas {
+		id := strings.TrimSpace(delta.ID)
+		name := strings.TrimSpace(delta.Name)
+		key := id
+		if key == "" {
+			key = name
+		}
+		if key == "" {
+			continue
+		}
+		if a.byKey == nil {
+			a.byKey = make(map[string]*devinToolCall)
+		}
+		call, ok := a.byKey[key]
+		if !ok {
+			call = &devinToolCall{ID: id, Name: name}
+			a.byKey[key] = call
+			a.order = append(a.order, key)
+		}
+		if name != "" && call.Name == "" {
+			call.Name = name
+		}
+		if delta.Arguments != "" {
+			call.Arguments += delta.Arguments
+		}
+		if delta.InvalidJSONStr != "" {
+			call.Arguments += delta.InvalidJSONStr
+		}
+	}
+}
+
+func (a *devinToolAccumulator) calls() []devinToolCall {
+	if a == nil || len(a.order) == 0 {
+		return nil
+	}
+	out := make([]devinToolCall, 0, len(a.order))
+	for _, key := range a.order {
+		if call := a.byKey[key]; call != nil && strings.TrimSpace(call.Name) != "" {
+			out = append(out, *call)
+		}
+	}
+	return out
+}
+
+// flushChunk emits the accumulated tool calls as a final chunk, once.
+func (a *devinToolAccumulator) flushChunk(model string) []byte {
+	calls := a.calls()
+	if len(calls) == 0 {
+		return nil
+	}
+	parts := make([]any, 0, len(calls))
+	for _, call := range calls {
+		parts = append(parts, map[string]any{"functionCall": map[string]any{
+			"name": call.Name,
+			"args": devinArgsObject(call.Arguments),
+		}})
+	}
+	payload := map[string]any{
+		"candidates": []any{map[string]any{
+			"content":      map[string]any{"role": "model", "parts": parts},
+			"finishReason": "STOP",
+			"index":        0,
+		}},
+		"modelVersion": model,
+	}
+	a.order = nil
+	a.byKey = nil
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil
+	}
+	return encoded
+}
+
+// devinArgsObject parses a call's argument JSON into the object the Gemini
+// response schema expects; malformed arguments degrade to an empty object
+// rather than dropping the call.
+func devinArgsObject(raw string) any {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return map[string]any{}
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
+		return map[string]any{}
+	}
+	if out == nil {
+		return map[string]any{}
+	}
+	return out
+}
+
+// devinRetryDelayAfter returns the wait named by an upstream Retry-After header.
+func devinRetryDelayAfter(header http.Header, now time.Time) *time.Duration {
+	if header == nil {
+		return nil
+	}
+	raw := strings.TrimSpace(header.Get("Retry-After"))
+	if raw == "" {
+		return nil
+	}
+	if seconds, err := time.ParseDuration(raw + "s"); err == nil {
+		return &seconds
+	}
+	if at, err := http.ParseTime(raw); err == nil {
+		delay := at.Sub(now)
+		if delay > 0 {
+			return &delay
+		}
+	}
+	return nil
+}

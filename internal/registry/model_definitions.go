@@ -28,6 +28,7 @@ import (
 //   - ollama-cloud
 //   - commandcode
 //   - antigravity (returns static overrides only)
+//   - devin
 func GetStaticModelDefinitionsByChannel(channel string) []*ModelInfo {
 	key := strings.ToLower(strings.TrimSpace(channel))
 	switch key {
@@ -63,6 +64,8 @@ func GetStaticModelDefinitionsByChannel(channel string) []*ModelInfo {
 		return GetOllamaCloudModels()
 	case "commandcode":
 		return GetCommandCodeModels()
+	case "devin":
+		return GetDevinModels()
 	case "antigravity":
 		cfg := GetAntigravityModelConfig()
 		if len(cfg) == 0 {

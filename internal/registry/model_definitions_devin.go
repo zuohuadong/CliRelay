@@ -1,5 +1,7 @@
 package registry
 
+import "sort"
+
 // DevinModelConfig captures the static facts about a Devin / Cognition model.
 //
 // The catalog is the one the Devin CLI reads for itself: the same ids, the same
@@ -76,4 +78,35 @@ func GetDevinModelConfig() map[string]*DevinModelConfig {
 		"deepseek-v4-pro":          {ContextLength: 1048576, MaxCompletionTokens: 64000, ThinkingLevels: []string{"high", "max"}},
 		"swe-2-1-lightning":        {ContextLength: 262144, MaxCompletionTokens: 64000, ThinkingLevels: []string{"low", "medium", "high", "xhigh", "max"}},
 	}
+}
+
+// GetDevinModels renders the catalog as model definitions for listing.
+func GetDevinModels() []*ModelInfo {
+	cfg := GetDevinModelConfig()
+	if len(cfg) == 0 {
+		return nil
+	}
+	models := make([]*ModelInfo, 0, len(cfg))
+	for modelID, entry := range cfg {
+		if modelID == "" || entry == nil {
+			continue
+		}
+		info := &ModelInfo{
+			ID:                  modelID,
+			Object:              "model",
+			OwnedBy:             "devin",
+			Type:                "devin",
+			DisplayName:         modelID,
+			InputTokenLimit:     entry.ContextLength,
+			MaxCompletionTokens: entry.MaxCompletionTokens,
+		}
+		if len(entry.ThinkingLevels) > 0 {
+			info.Thinking = &ThinkingSupport{Levels: entry.ThinkingLevels}
+		}
+		models = append(models, info)
+	}
+	sort.Slice(models, func(i, j int) bool {
+		return models[i].ID < models[j].ID
+	})
+	return models
 }

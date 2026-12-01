@@ -623,6 +623,8 @@ func RegisterExecutorForAuth(coreManager *coreauth.Manager, base *config.Config,
 		register(executor.NewKimiExecutor(cfg))
 	case "xai":
 		register(executor.NewXAIExecutor(cfg))
+	case "devin":
+		register(executor.NewDevinExecutor(cfg))
 	case "minimax":
 		// Chat is delegated to the compatibility path; the dedicated executor
 		// exists so image models have a credential pool that can actually serve

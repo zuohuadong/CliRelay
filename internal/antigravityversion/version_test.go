@@ -16,13 +16,32 @@ func TestUserAgentMatchesTheShippingHubShape(t *testing.T) {
 	}
 }
 
-func TestUserAgentForUnknownReleaseKeepsAnOrderedChangelist(t *testing.T) {
-	got := UserAgentFor("2.99.0", changelistFor("2.99.0"))
-	if !strings.Contains(got, "cl=") {
-		t.Fatalf("UserAgentFor() = %q, want a cl= field", got)
+// A release the manifest reports but nobody has pinned must not be paired with
+// a foreign changelist: the advertised pair falls back to the highest pinned
+// release instead, and the log says so.
+func TestUnpinnedReleaseFallsBackToTheHighestPinnedPair(t *testing.T) {
+	restore := SetVersionForTest("2.99.0")
+	defer restore()
+
+	got := UserAgent()
+	want := "antigravity/hub/2.35.2 (aidev_client; os_type=darwin; arch=arm64; cl=1029311855)"
+	if got != want {
+		t.Fatalf("UserAgent() = %q, want %q", got, want)
+	}
+	if Version() != "2.99.0" {
+		t.Fatalf("Version() = %q, want the tracked release kept for logs", Version())
 	}
 	if !strings.Contains(got, changelists["2.35.2"]) {
-		t.Fatalf("UserAgentFor() = %q, want the highest pinned changelist %q", got, changelists["2.35.2"])
+		t.Fatalf("UserAgent() = %q, want the pinned changelist of the advertised release", got)
+	}
+}
+
+func TestPinnedReleaseKeepsItsOwnPairedChangelist(t *testing.T) {
+	restore := SetVersionForTest("2.34.0")
+	defer restore()
+
+	if got, want := UserAgent(), "antigravity/hub/2.34.0 (aidev_client; os_type=darwin; arch=arm64; cl=1026637980)"; got != want {
+		t.Fatalf("UserAgent() = %q, want %q", got, want)
 	}
 }
 

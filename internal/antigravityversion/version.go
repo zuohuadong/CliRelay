@@ -82,16 +82,22 @@ func Version() string {
 	return version
 }
 
-// Changelist returns the build changelist pinned for the current release, or
-// the highest pinned one for a release newer than every entry (so the pair
-// stays ordered instead of dropping the field).
+// Changelist returns the build changelist pinned for the release the User-Agent
+// advertises.
 func Changelist() string {
-	return changelistFor(Version())
+	_, cl := resolvedRelease(Version())
+	return cl
 }
 
-func changelistFor(version string) string {
-	if cl, ok := changelists[version]; ok {
-		return cl
+// resolvedRelease pairs the tracked release with the changelist that belongs to
+// it. A release the manifest reports but that is not pinned yet resolves to the
+// highest pinned pair instead of borrowing a foreign changelist: version and
+// changelist travel together in a real Hub, so an unmapped pair must not be
+// constructed — being one release behind is consistent, a mismatched pair is
+// not.
+func resolvedRelease(tracked string) (string, string) {
+	if cl, ok := changelists[tracked]; ok {
+		return tracked, cl
 	}
 	highestVersion, highestCL := "", ""
 	for v, cl := range changelists {
@@ -99,7 +105,13 @@ func changelistFor(version string) string {
 			highestVersion, highestCL = v, cl
 		}
 	}
-	return highestCL
+	return highestVersion, highestCL
+}
+
+// changelistFor is resolvedRelease narrowed to the changelist.
+func changelistFor(version string) string {
+	_, cl := resolvedRelease(version)
+	return cl
 }
 
 // UserAgentFor renders the Hub User-Agent for a release.
@@ -111,10 +123,11 @@ func UserAgentFor(version, changelist string) string {
 	return "antigravity/hub/" + version + " (" + metadata + ")"
 }
 
-// UserAgent returns the Hub User-Agent for the tracked release.
+// UserAgent returns the Hub User-Agent for the tracked release, or for the
+// highest pinned release while the tracked one has no pinned changelist.
 func UserAgent() string {
-	v := Version()
-	return UserAgentFor(v, changelistFor(v))
+	v, cl := resolvedRelease(Version())
+	return UserAgentFor(v, cl)
 }
 
 // UserAgentFallback returns the User-Agent for FallbackVersion, i.e. what is
@@ -173,7 +186,12 @@ func refresh(ctx context.Context) {
 	version = latest
 	mu.Unlock()
 	if previous != latest {
-		log.Infof("antigravity version: hub manifest moved %s -> %s (cl=%s)", previous, latest, changelistFor(latest))
+		advertised, cl := resolvedRelease(latest)
+		if advertised == latest {
+			log.Infof("antigravity version: hub manifest moved %s -> %s (cl=%s)", previous, latest, cl)
+			return
+		}
+		log.Infof("antigravity version: hub manifest moved %s -> %s, advertising %s (cl=%s) until %s is pinned", previous, latest, advertised, cl, latest)
 	}
 }
 

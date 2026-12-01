@@ -15,6 +15,10 @@
 | 会话 | `request.sessionId` 由凭证作用域推导、按有符号 int64 十进制表示；`requestId` 为 `agent-<uuid>` | `antigravity_payload.go` |
 | 报文形状 | camelCase/snake_case 去重、thought-only 尾轮裁剪、`maxOutputTokens` 按 registry 上限裁剪、Claude thinking budget 低于 1024 直接移除 | `antigravity_canonical.go`、`antigravity_output_tokens.go` |
 
+未固定 `cl=` 的新 release 不会被"借"一个旧 changelist：广告身份会退回最高已固定
+的那一对（版本号与 changelist 必须成对，落后一个版本是一致，拼错一对不是），
+日志里会写明 `hub manifest moved X -> Y, advertising Z until Y is pinned`。
+
 UA 由代码自动跟踪，**不需要也不应该**在 `identity-fingerprint.antigravity.user-agent`
 里写死一个版本号：写死会覆盖跟踪值，Hub 升版后就会退回"被上游按旧客户端对待"
 （模型变少、额度视图变粗）。

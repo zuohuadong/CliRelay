@@ -56,6 +56,7 @@ func (e *AntigravityExecutor) executeViaStreamEndpoint(ctx context.Context, auth
 	var locationGate antigravityLocationGateBudget
 	sessionGeneration := 0
 	sessionBumpsLeft := antigravitySessionBumpMaxAttempts
+	rateLimitRetriesLeft := antigravitySameAuthRetryMax
 
 attemptLoop:
 	for attempt := 0; attempt < attempts; attempt++ {
@@ -131,6 +132,17 @@ attemptLoop:
 					attempt--
 					log.Debugf("antigravity executor: session input exceeds the 1M ceiling for model %s, rotating session id (generation %d) and retrying on a fresh session", execCtx.BaseModel, sessionGeneration)
 					continue attemptLoop
+				}
+				if rateLimitRetriesLeft > 0 {
+					if wait, retry := antigravitySameAuthRetry429(httpResp.StatusCode, httpResp.Header, bodyBytes); retry {
+						rateLimitRetriesLeft--
+						attempt--
+						log.Debugf("antigravity executor: short 429 retry delay %s for model %s, retrying on the same credential", wait, execCtx.BaseModel)
+						if errWait := antigravityWait(ctx, wait); errWait != nil {
+							return resp, err
+						}
+						continue attemptLoop
+					}
 				}
 				// 429 is an account-level RESOURCE_EXHAUSTED signal, not a
 				// host-specific hiccup: see antigravity_executor.go for the

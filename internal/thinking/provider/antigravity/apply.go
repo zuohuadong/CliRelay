@@ -100,11 +100,20 @@ func (a *Applier) applyLevelFormat(body []byte, config thinking.ThinkingConfig) 
 	result, _ = sjson.DeleteBytes(result, "request.generationConfig.thinkingConfig.thinking_level")
 	// Normalize includeThoughts field name to avoid oneof conflicts in upstream JSON parsing.
 	result, _ = sjson.DeleteBytes(result, "request.generationConfig.thinkingConfig.include_thoughts")
+	result, _ = sjson.DeleteBytes(result, "request.generationConfig.thinking_config")
+	result, _ = sjson.DeleteBytes(result, "request.generation_config")
 
 	if config.Mode == thinking.ModeNone {
+		if config.Level == "" && config.Budget == 0 {
+			result, _ = sjson.DeleteBytes(result, "request.generationConfig.thinkingConfig")
+			if gen := gjson.GetBytes(result, "request.generationConfig"); gen.IsObject() && len(gen.Map()) == 0 {
+				result, _ = sjson.DeleteBytes(result, "request.generationConfig")
+			}
+			return result, nil
+		}
 		result, _ = sjson.SetBytes(result, "request.generationConfig.thinkingConfig.includeThoughts", false)
 		if config.Level != "" {
-			result, _ = sjson.SetBytes(result, "request.generationConfig.thinkingConfig.thinkingLevel", string(config.Level))
+			result, _ = sjson.SetBytes(result, "request.generationConfig.thinkingConfig.thinkingLevel", normalizeAntigravityThinkingLevel(string(config.Level)))
 		}
 		return result, nil
 	}
@@ -114,7 +123,7 @@ func (a *Applier) applyLevelFormat(body []byte, config thinking.ThinkingConfig) 
 		return body, nil
 	}
 
-	level := string(config.Level)
+	level := normalizeAntigravityThinkingLevel(string(config.Level))
 	result, _ = sjson.SetBytes(result, "request.generationConfig.thinkingConfig.thinkingLevel", level)
 
 	// Respect user's explicit includeThoughts setting from original body; default to true if not set
@@ -136,6 +145,8 @@ func (a *Applier) applyBudgetFormat(body []byte, config thinking.ThinkingConfig,
 	result, _ = sjson.DeleteBytes(result, "request.generationConfig.thinkingConfig.thinking_budget")
 	// Normalize includeThoughts field name to avoid oneof conflicts in upstream JSON parsing.
 	result, _ = sjson.DeleteBytes(result, "request.generationConfig.thinkingConfig.include_thoughts")
+	result, _ = sjson.DeleteBytes(result, "request.generationConfig.thinking_config")
+	result, _ = sjson.DeleteBytes(result, "request.generation_config")
 
 	budget := config.Budget
 
@@ -226,11 +237,36 @@ func (a *Applier) normalizeClaudeBudget(budget int, payload []byte, modelInfo *r
 // prefer request-provided maxOutputTokens; otherwise fall back to model default.
 // The boolean indicates whether the value came from the model default (and thus should be written back).
 func (a *Applier) effectiveMaxTokens(payload []byte, modelInfo *registry.ModelInfo) (max int, fromModel bool) {
-	if maxTok := gjson.GetBytes(payload, "request.generationConfig.maxOutputTokens"); maxTok.Exists() && maxTok.Int() > 0 {
-		return int(maxTok.Int()), false
+	callerMax := 0
+	for _, path := range []string{
+		"request.generationConfig.maxOutputTokens",
+		"request.generationConfig.max_output_tokens",
+		"request.generation_config.maxOutputTokens",
+		"request.generation_config.max_output_tokens",
+	} {
+		maxTok := gjson.GetBytes(payload, path)
+		if maxTok.Exists() && maxTok.Int() > 0 {
+			value := int(maxTok.Int())
+			if callerMax == 0 || value < callerMax {
+				callerMax = value
+			}
+		}
+	}
+	if callerMax > 0 {
+		if modelInfo != nil && modelInfo.MaxCompletionTokens > 0 && callerMax > modelInfo.MaxCompletionTokens {
+			return modelInfo.MaxCompletionTokens, false
+		}
+		return callerMax, false
 	}
 	if modelInfo != nil && modelInfo.MaxCompletionTokens > 0 {
 		return modelInfo.MaxCompletionTokens, true
 	}
 	return 0, false
+}
+
+// normalizeAntigravityThinkingLevel emits the uppercase enum names the
+// Antigravity proto expects. Lowercase spellings are rejected as unknown enum
+// values for several models.
+func normalizeAntigravityThinkingLevel(level string) string {
+	return strings.ToUpper(strings.TrimSpace(level))
 }

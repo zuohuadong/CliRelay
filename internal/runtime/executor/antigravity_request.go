@@ -50,11 +50,18 @@ func (e *AntigravityExecutor) buildRequest(ctx context.Context, auth *cliproxyau
 	if projectID == "" {
 		return nil, nil, missingAntigravityProjectError(nil)
 	}
-	payload = geminiToAntigravity(modelName, payload, projectID, sessionGeneration)
+	payload = geminiToAntigravityForAuth(modelName, payload, projectID, sessionGeneration, antigravityCredentialID(auth))
 	payload, _ = sjson.SetBytes(payload, "model", modelName)
 
-	useAntigravitySchema := strings.Contains(modelName, "claude") || strings.Contains(modelName, "gemini-3-pro-high")
+	modelNameLower := strings.ToLower(modelName)
+	useAntigravitySchema := strings.Contains(modelNameLower, "claude") || strings.Contains(modelNameLower, "gemini-3-pro-high")
 	payloadStr := string(payload)
+
+	// Canonicalize proto-JSON containers before any family-specific edit: the
+	// translators emit both camelCase and snake_case spellings, and sending
+	// both is a duplicate oneof member the upstream rejects with a bare 400.
+	payloadStr = string(canonicalizeAntigravityGenerationConfig([]byte(payloadStr)))
+	payloadStr = string(canonicalizeAntigravityToolConfig([]byte(payloadStr)))
 
 	// The upstream accepts only "user" and "model" here and rejects anything
 	// else with a bare 400 INVALID_ARGUMENT naming no field. Claude Code sends
@@ -72,6 +79,9 @@ func (e *AntigravityExecutor) buildRequest(ctx context.Context, auth *cliproxyau
 	// so a thought block never reaches the upstream in a shape it rejects.
 	sanitized := sanitizeAntigravityThoughts([]byte(payloadStr), modelName)
 	sanitized = stripAntigravityUnsupportedThinkingConfig(sanitized, modelName)
+	if !strings.Contains(modelNameLower, "claude") {
+		sanitized = dropAntigravityTrailingThoughtOnlyTurns(sanitized)
+	}
 	payloadStr = string(sanitized)
 
 	// Rename each function declaration's parametersJsonSchema to parameters and
@@ -93,10 +103,13 @@ func (e *AntigravityExecutor) buildRequest(ctx context.Context, auth *cliproxyau
 		}
 	}
 
-	if strings.Contains(modelName, "claude") {
-		payloadStr, _ = sjson.Set(payloadStr, "request.toolConfig.functionCallingConfig.mode", "VALIDATED")
+	if strings.Contains(modelNameLower, "claude") {
+		if !antigravityToolChoiceModeIsNone([]byte(payloadStr)) {
+			payloadStr = string(canonicalizeAntigravityToolConfig([]byte(payloadStr)))
+			payloadStr, _ = sjson.Set(payloadStr, "request.toolConfig.functionCallingConfig.mode", "VALIDATED")
+		}
 	} else {
-		payloadStr, _ = sjson.Delete(payloadStr, "request.generationConfig.maxOutputTokens")
+		payloadStr = string(stripAntigravityMaxOutputTokens([]byte(payloadStr)))
 	}
 	payloadStr = clampAntigravityOutputTokens(payloadStr, modelName)
 
@@ -193,6 +206,13 @@ func resolveUserAgent(auth *cliproxyauth.Auth) string {
 		}
 	}
 	return defaultAntigravityAgent
+}
+
+func antigravityCredentialID(auth *cliproxyauth.Auth) string {
+	if auth == nil {
+		return ""
+	}
+	return strings.TrimSpace(auth.ID)
 }
 
 func antigravityRetryAttempts(auth *cliproxyauth.Auth, cfg *config.Config) int {
@@ -315,10 +335,12 @@ func antigravityBaseURLFallbackOrder(auth *cliproxyauth.Auth) []string {
 	if base := resolveCustomAntigravityBaseURL(auth); base != "" {
 		return []string{base}
 	}
-	// Sandbox first: the non-sandbox daily host throttles far more readily, and
-	// every 429 it returns costs a retry and risks being read as an exhausted
-	// quota. Production logs showed the daily host rate-limiting requests that
-	// the sandbox host then served without complaint.
+	// Daily first: it is the endpoint the current Hub client itself calls and
+	// the one the latest upstream serves consumer credentials from. The
+	// sandbox host is kept only as a fallback for the per-attempt location
+	// gate; it used to be first because it throttled less, but production
+	// traces then showed requests settling on the sandbox host and failing
+	// while the daily host served the same credential.
 	//
 	// Production stays out on purpose: it answers every request for a free-tier
 	// account with `429 Resource has been exhausted` (6/6 measured), and a 429 is
@@ -326,8 +348,8 @@ func antigravityBaseURLFallbackOrder(auth *cliproxyauth.Auth) []string {
 	// then fails the requests that follow. A host that only ever says "quota" can
 	// never serve the caller that just got gated.
 	return []string{
-		antigravitySandboxBaseURLDaily,
 		antigravityBaseURLDaily,
+		antigravitySandboxBaseURLDaily,
 	}
 }
 

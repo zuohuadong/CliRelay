@@ -1,8 +1,7 @@
 package executor
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
+	"hash/fnv"
 	"math/rand"
 	"strconv"
 	"strings"
@@ -20,6 +19,10 @@ var (
 )
 
 func geminiToAntigravity(modelName string, payload []byte, projectID string, sessionGeneration int) []byte {
+	return geminiToAntigravityForAuth(modelName, payload, projectID, sessionGeneration, "")
+}
+
+func geminiToAntigravityForAuth(modelName string, payload []byte, projectID string, sessionGeneration int, authID string) []byte {
 	var requestRaw string
 	if reqNode := gjson.GetBytes(payload, "request"); reqNode.IsObject() {
 		requestRaw = reqNode.Raw
@@ -40,7 +43,7 @@ func geminiToAntigravity(modelName string, payload []byte, projectID string, ses
 	template, _ = sjson.Set(template, "model", modelName)
 	template, _ = sjson.Set(template, "requestId", generateRequestID())
 	template, _ = sjson.SetRaw(template, "request", requestRaw)
-	template, _ = sjson.Set(template, "request.sessionId", generateStableSessionID(payload, sessionGeneration))
+	template, _ = sjson.Set(template, "request.sessionId", antigravitySessionIDForRequest(payload, sessionGeneration, authID))
 
 	template, _ = sjson.Delete(template, "request.safetySettings")
 	if toolConfig := gjson.Get(template, "toolConfig"); toolConfig.Exists() && !gjson.Get(template, "request.toolConfig").Exists() {
@@ -54,11 +57,44 @@ func generateRequestID() string {
 	return "agent-" + uuid.NewString()
 }
 
+// hashAntigravitySessionID formats the 64-bit FNV-1a hash as a signed int64
+// decimal string, the shape the Hub uses for request.sessionId.
+func hashAntigravitySessionID(input string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(input))
+	return strconv.FormatInt(int64(h.Sum64()), 10)
+}
+
 func generateSessionID() string {
 	randSourceMutex.Lock()
-	n := randSource.Int63n(9_000_000_000_000_000_000)
+	n := int64(randSource.Uint64())
 	randSourceMutex.Unlock()
-	return "-" + strconv.FormatInt(n, 10)
+	return strconv.FormatInt(n, 10)
+}
+
+// antigravitySessionIDForRequest derives the upstream session id. An explicit
+// client session id is scoped to the credential so one account's server-side
+// cache is never fed another account's conversation. Without one, the first
+// user text seeds a stable id, with the generation mixing in a rotation after
+// the per-session token wall.
+func antigravitySessionIDForRequest(payload []byte, sessionGeneration int, authID string) string {
+	incoming := strings.TrimSpace(gjson.GetBytes(payload, "sessionId").String())
+	if incoming == "" {
+		incoming = strings.TrimSpace(gjson.GetBytes(payload, "request.sessionId").String())
+	}
+	if incoming != "" {
+		return scopeAntigravitySessionID(authID, incoming)
+	}
+	return generateStableSessionIDForAuth(payload, sessionGeneration, authID)
+}
+
+func scopeAntigravitySessionID(authID, sessionID string) string {
+	sessionID = strings.TrimSpace(sessionID)
+	authID = strings.TrimSpace(authID)
+	if sessionID == "" || authID == "" {
+		return sessionID
+	}
+	return hashAntigravitySessionID(strings.Join([]string{sessionID, authID, "explicit-session", "antigravity", "cli-proxy-api"}, "\x00"))
 }
 
 // generateStableSessionID derives a deterministic session id from the first user
@@ -73,24 +109,35 @@ func generateSessionID() string {
 // the same first turn, so the conversation transparently continues on a new
 // upstream session. Generation 0 is unchanged for backward compatibility.
 func generateStableSessionID(payload []byte, sessionGeneration int) string {
+	return generateStableSessionIDForAuth(payload, sessionGeneration, "")
+}
+
+func generateStableSessionIDForAuth(payload []byte, sessionGeneration int, authID string) string {
 	contents := gjson.GetBytes(payload, "request.contents")
 	if !contents.Exists() {
 		contents = gjson.GetBytes(payload, "contents")
 	}
 	if contents.IsArray() {
 		for _, content := range contents.Array() {
-			if content.Get("role").String() == "user" {
-				text := content.Get("parts.0.text").String()
-				if text != "" {
-					seed := text
-					if sessionGeneration > 0 {
-						seed = text + "#clirelay-session-gen=" + strconv.Itoa(sessionGeneration)
-					}
-					h := sha256.Sum256([]byte(seed))
-					n := int64(binary.BigEndian.Uint64(h[:8])) & 0x7FFFFFFFFFFFFFFF
-					return "-" + strconv.FormatInt(n, 10)
-				}
+			if content.Get("role").String() != "user" {
+				continue
 			}
+			var text string
+			content.Get("parts").ForEach(func(_, part gjson.Result) bool {
+				if candidate := part.Get("text").String(); candidate != "" {
+					text = candidate
+					return false
+				}
+				return true
+			})
+			if text == "" {
+				continue
+			}
+			seed := text
+			if sessionGeneration > 0 {
+				seed += "#clirelay-session-gen=" + strconv.Itoa(sessionGeneration)
+			}
+			return hashAntigravitySessionID(strings.Join([]string{seed, strings.TrimSpace(authID), "content-session", "antigravity", "cli-proxy-api"}, "\x00"))
 		}
 	}
 	return generateSessionID()

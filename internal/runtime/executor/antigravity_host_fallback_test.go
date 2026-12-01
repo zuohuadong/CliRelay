@@ -86,11 +86,11 @@ func TestAntigravityBaseURLFallbackOrderExcludesProduction(t *testing.T) {
 	if len(baseURLs) != 2 {
 		t.Fatalf("fallback hosts = %#v, want the two daily hosts", baseURLs)
 	}
-	if baseURLs[0] != antigravitySandboxBaseURLDaily {
-		t.Fatalf("first host = %q, want the sandbox host (throttling order is deliberate)", baseURLs[0])
+	if baseURLs[0] != antigravityBaseURLDaily {
+		t.Fatalf("first host = %q, want the daily host", baseURLs[0])
 	}
-	if baseURLs[1] != antigravityBaseURLDaily {
-		t.Fatalf("second host = %q, want the daily host %q", baseURLs[1], antigravityBaseURLDaily)
+	if baseURLs[1] != antigravitySandboxBaseURLDaily {
+		t.Fatalf("second host = %q, want the sandbox fallback %q", baseURLs[1], antigravitySandboxBaseURLDaily)
 	}
 	for _, baseURL := range baseURLs {
 		if baseURL == antigravityBaseURLProd {

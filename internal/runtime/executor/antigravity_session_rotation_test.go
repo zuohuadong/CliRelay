@@ -79,10 +79,10 @@ func TestAntigravityStreamRotatesSessionPastTokenWall(t *testing.T) {
 		t.Fatalf("upstream calls = %d, want 2", len(bodies))
 	}
 	ids := upstreamSessionIDs(bodies)
-	if want := generateStableSessionID(bodies[0], 0); ids[0] != want {
+	if want := generateStableSessionIDForAuth(bodies[0], 0, "antigravity-test-auth"); ids[0] != want {
 		t.Fatalf("first attempt session = %q, want generation 0 %q", ids[0], want)
 	}
-	if want := generateStableSessionID(bodies[0], 1); ids[1] != want {
+	if want := generateStableSessionIDForAuth(bodies[0], 1, "antigravity-test-auth"); ids[1] != want {
 		t.Fatalf("retry session = %q, want generation 1 %q", ids[1], want)
 	}
 	if n := len(eventsOfType(events, "response.completed")); n != 1 {

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"net/http"
+	"strconv"
 	"testing"
 )
 
@@ -36,10 +37,11 @@ func TestGenerateStableSessionID(t *testing.T) {
 		t.Fatalf("flat contents should match wrapped contents for the same text")
 	}
 
-	// All ids are the negative-integer form the upstream expects.
+	// All ids are canonical signed int64 decimal strings, the Hub's format.
 	for _, id := range []string{id0a, id1, id2} {
-		if len(id) < 2 || id[0] != '-' {
-			t.Fatalf("session id %q is not a negative integer string", id)
+		parsed, errParse := strconv.ParseInt(id, 10, 64)
+		if errParse != nil || strconv.FormatInt(parsed, 10) != id {
+			t.Fatalf("session id %q is not a canonical signed int64 string", id)
 		}
 	}
 }

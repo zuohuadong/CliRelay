@@ -1,7 +1,9 @@
 package executor
 
 import (
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/cache"
+	"strings"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -13,47 +15,102 @@ import (
 // spot, which is why only Claude requests failed.
 const antigravityClaudeMaxOutputTokens = 64000
 
-// clampAntigravityOutputTokens caps maxOutputTokens at what the model family
-// accepts, and keeps thinkingBudget under the cap it lands on.
+// antigravityMinClaudeThinkingBudget is the smallest thinking budget Anthropic
+// accepts. A smaller one is removed rather than sent to be refused.
+const antigravityMinClaudeThinkingBudget = 1024
+
+var antigravityMaxOutputTokenPaths = []string{
+	"request.generationConfig.maxOutputTokens",
+	"request.generationConfig.max_output_tokens",
+	"request.generation_config.maxOutputTokens",
+	"request.generation_config.max_output_tokens",
+}
+
+var antigravityThinkingBudgetPaths = []string{
+	"request.generationConfig.thinkingConfig.thinkingBudget",
+	"request.generationConfig.thinkingConfig.thinking_budget",
+	"request.generationConfig.thinking_config.thinkingBudget",
+	"request.generationConfig.thinking_config.thinking_budget",
+}
+
+// antigravityOutputTokenCap returns the model's upstream completion ceiling,
+// preferring the static Antigravity model table and falling back to the Claude
+// family limit.
+func antigravityOutputTokenCap(modelName string) int {
+	lower := strings.ToLower(strings.TrimSpace(modelName))
+	if cfg := registry.GetAntigravityModelConfig()[lower]; cfg != nil && cfg.MaxCompletionTokens > 0 {
+		return cfg.MaxCompletionTokens
+	}
+	if strings.Contains(lower, "claude") {
+		return antigravityClaudeMaxOutputTokens
+	}
+	return 0
+}
+
+// clampAntigravityOutputTokens caps maxOutputTokens at what the model accepts,
+// preserving a smaller caller limit, and keeps a Claude thinking budget under
+// the cap it lands on.
 //
 // Clients pick their own ceiling and agent clients ask for the largest one they
 // know of — 65536 is common — so the value went upstream unchanged and failed
 // every Claude request before a single token was generated. The failure names
 // no field, so it reads as "the model is broken" rather than as one number
 // being one too high.
-//
-// Capping here rather than in a translator covers all four entrypoint formats
-// at once: this is the last point they share. Only requests that were already
-// doomed change shape; anything at or below the cap is passed through untouched.
 func clampAntigravityOutputTokens(payload string, modelName string) string {
-	if cache.GetModelGroup(modelName) != "claude" {
+	payload = string(canonicalizeAntigravityGenerationConfig([]byte(payload)))
+
+	cap := antigravityOutputTokenCap(modelName)
+	callerMax := int64(0)
+	for _, path := range antigravityMaxOutputTokenPaths {
+		value := gjson.Get(payload, path)
+		if !value.Exists() {
+			continue
+		}
+		if value.Int() > 0 && (callerMax == 0 || value.Int() < callerMax) {
+			callerMax = value.Int()
+		}
+	}
+	if callerMax == 0 {
+		// No caller ceiling: leave the upstream default alone. A thinking
+		// budget without maxOutputTokens is valid on its own.
 		return payload
 	}
 
-	const maxOutputTokensPath = "request.generationConfig.maxOutputTokens"
-	current := gjson.Get(payload, maxOutputTokensPath)
-	if !current.Exists() || current.Int() <= antigravityClaudeMaxOutputTokens {
-		return payload
+	effective := callerMax
+	if cap > 0 && effective > int64(cap) {
+		effective = int64(cap)
 	}
-
-	updated, err := sjson.Set(payload, maxOutputTokensPath, antigravityClaudeMaxOutputTokens)
+	updated, err := sjson.Set(payload, "request.generationConfig.maxOutputTokens", effective)
 	if err != nil {
 		return payload
 	}
+	for _, path := range antigravityMaxOutputTokenPaths[1:] {
+		updated, _ = sjson.Delete(updated, path)
+	}
+	if gen := gjson.Get(updated, "request.generation_config"); gen.IsObject() && len(gen.Map()) == 0 {
+		updated, _ = sjson.Delete(updated, "request.generation_config")
+	}
 
-	// The upstream also requires max_tokens > thinking.budget_tokens, and
-	// answers a violation with `max_tokens` must be greater than
-	// `thinking.budget_tokens`. A budget that cleared the client's own ceiling
-	// can exceed the one we just imposed, so lower it to stay inside the cap
-	// rather than trade one 400 for another.
-	const thinkingBudgetPath = "request.generationConfig.thinkingConfig.thinkingBudget"
-	budget := gjson.Get(updated, thinkingBudgetPath)
-	if !budget.Exists() || budget.Int() < antigravityClaudeMaxOutputTokens {
+	if !strings.Contains(strings.ToLower(modelName), "claude") {
 		return updated
 	}
-	withBudget, err := sjson.Set(updated, thinkingBudgetPath, antigravityClaudeMaxOutputTokens-1)
-	if err != nil {
-		return updated
+	for _, path := range antigravityThinkingBudgetPaths {
+		budget := gjson.Get(updated, path)
+		if !budget.Exists() {
+			continue
+		}
+		value := budget.Int()
+		if value < 0 {
+			continue
+		}
+		if value < antigravityMinClaudeThinkingBudget {
+			updated, _ = sjson.Delete(updated, "request.generationConfig.thinkingConfig")
+			updated, _ = sjson.Delete(updated, "request.generationConfig.thinking_config")
+			return updated
+		}
+		if value >= effective {
+			updated, _ = sjson.Set(updated, path, effective-1)
+		}
 	}
-	return withBudget
+	return updated
 }

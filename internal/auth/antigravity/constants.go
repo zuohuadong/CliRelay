@@ -11,6 +11,7 @@ var Scopes = []string{
 	"https://www.googleapis.com/auth/cloud-platform",
 	"https://www.googleapis.com/auth/userinfo.email",
 	"https://www.googleapis.com/auth/userinfo.profile",
+	"https://www.googleapis.com/auth/aicode",
 	"https://www.googleapis.com/auth/cclog",
 	"https://www.googleapis.com/auth/experimentsandconfigs",
 }
@@ -19,7 +20,7 @@ var Scopes = []string{
 const (
 	TokenEndpoint    = "https://oauth2.googleapis.com/token"
 	AuthEndpoint     = "https://accounts.google.com/o/oauth2/v2/auth"
-	UserInfoEndpoint = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json"
+	UserInfoEndpoint = "https://www.googleapis.com/oauth2/v2/userinfo?alt=json"
 )
 
 // Antigravity API configuration
@@ -43,7 +44,7 @@ const (
 //
 // Keep this in step with the shipping Hub release when models start coming back
 // missing or with a flattened quota view.
-const ClientVersion = "2.26.0"
+const ClientVersion = "2.35.2"
 
 // ClientUserAgent is the header the Antigravity Hub's language server sends on
 // its own CloudCode calls.

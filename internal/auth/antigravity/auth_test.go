@@ -65,3 +65,23 @@ func TestBuildAuthURLUsesDefaultAntigravityClient(t *testing.T) {
 		t.Fatalf("state = %q, want state-value", got)
 	}
 }
+
+// New Antigravity logins must ask for the aicode scope: the Hub gates inference
+// on it, and a token minted without it is refused even though token refresh
+// keeps working. The latest upstream added it for the same reason.
+func TestBuildAuthURLRequestsAICodeScope(t *testing.T) {
+	t.Setenv(config.EnvAntigravityOAuthClientID, "")
+	t.Setenv(config.EnvAntigravityOAuthClientSecret, "")
+
+	authURL := NewAntigravityAuth(&config.Config{}, nil).BuildAuthURL("state", "http://localhost/callback")
+	parsed, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatalf("parse authURL: %v", err)
+	}
+	for _, scope := range strings.Fields(parsed.Query().Get("scope")) {
+		if scope == "https://www.googleapis.com/auth/aicode" {
+			return
+		}
+	}
+	t.Fatalf("scope = %q, want the aicode scope", parsed.Query().Get("scope"))
+}

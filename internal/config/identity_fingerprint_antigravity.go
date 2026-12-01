@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	DefaultAntigravityFingerprintVersion   = "2.26.0"
+	DefaultAntigravityFingerprintVersion   = "2.35.2"
 	DefaultAntigravityFingerprintUserAgent = "antigravity/hub/" + DefaultAntigravityFingerprintVersion + " darwin/arm64"
 )
 

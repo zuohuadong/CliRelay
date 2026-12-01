@@ -240,6 +240,13 @@ func (s cooldownService) applyFailureLocked(auth *Auth, result Result, now time.
 	if result.Error != nil && isRequestFault(result.Error) {
 		return
 	}
+	// A TOS_VIOLATION is terminal for the credential, not a per-model
+	// permission refusal: disable it before the generic 403 handling records a
+	// cooldown that would keep selecting the suspended account.
+	if isTerminalAntigravityViolation(auth, result.Error) {
+		disableAntigravityForTOS(auth, result.Error, now)
+		return
+	}
 	result = dropAdvisoryRetryAfter(auth, result)
 	if applyClaudeOAuthFailureLocked(auth, result, now, effects) {
 		return

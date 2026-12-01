@@ -2,6 +2,7 @@ package executor
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/cache"
 	"github.com/tidwall/gjson"
@@ -118,6 +119,48 @@ func sanitizeAntigravityThoughts(payload []byte, modelName string) []byte {
 		payload, _ = sjson.DeleteBytes(payload, fmt.Sprintf("request.contents.%d", contentDrops[i]))
 	}
 	return payload
+}
+
+// dropAntigravityTrailingThoughtOnlyTurns removes trailing model turns made only
+// of thought parts. Antigravity rejects a request that ends on a model turn,
+// and a replayed trailing reasoning item is exactly that shape. Dropping it
+// avoids relying only on the synthetic boundary user turn.
+func dropAntigravityTrailingThoughtOnlyTurns(payload []byte) []byte {
+	contents := gjson.GetBytes(payload, "request.contents")
+	if !contents.IsArray() {
+		return payload
+	}
+	items := contents.Array()
+	keep := len(items)
+	for keep > 1 && antigravityContentIsThoughtOnlyModelTurn(items[keep-1]) {
+		keep--
+	}
+	if keep == len(items) {
+		return payload
+	}
+	out := make([]string, 0, keep)
+	for _, item := range items[:keep] {
+		out = append(out, item.Raw)
+	}
+	payload, _ = sjson.SetRawBytes(payload, "request.contents", []byte("["+strings.Join(out, ",")+"]"))
+	return payload
+}
+
+func antigravityContentIsThoughtOnlyModelTurn(content gjson.Result) bool {
+	role := content.Get("role").String()
+	if role != "model" && role != "assistant" {
+		return false
+	}
+	parts := content.Get("parts").Array()
+	if len(parts) == 0 {
+		return false
+	}
+	for _, part := range parts {
+		if !part.Get("thought").Bool() || part.Get("functionCall").Exists() || part.Get("functionResponse").Exists() {
+			return false
+		}
+	}
+	return true
 }
 
 // stripAntigravityUnsupportedThinkingConfig removes a thinkingConfig the model

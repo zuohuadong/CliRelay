@@ -135,17 +135,63 @@ func hasCodexMeaningfulOutputDelta(eventData []byte) bool {
 	return false
 }
 
-// isCodexCapacityStatusErr reports whether err is a capacity rejection the
-// attempt may retry, in either of the shapes the executors produce.
+// isCodexTransientOverloadError reports whether a refusal says the fleet is
+// shedding load right now, which any account would have drawn the same answer
+// to.
+//
+// This is the sibling of the "model is at capacity" wording above and needs the
+// same treatment: ChatGPT answers a busy fleet with
+// `code:"server_is_overloaded"`, `type:"service_unavailable_error"` and
+// "Our servers are currently overloaded. Please try again later." Measured on
+// this deployment (2026-12-01, gpt-6.1-sol, 10 attempts), three of ten requests
+// drew it while the surrounding requests in the same burst succeeded, so the
+// refusal is momentary and per-request, not a fault of the credential.
+func isCodexTransientOverloadError(errorBody []byte) bool {
+	if len(errorBody) == 0 {
+		return false
+	}
+	var haystack strings.Builder
+	haystack.Write(errorBody)
+	for _, path := range []string{"error.message", "message", "error.code", "code", "error.type", "type"} {
+		if value := strings.TrimSpace(gjson.GetBytes(errorBody, path).String()); value != "" {
+			haystack.WriteString("\n")
+			haystack.WriteString(value)
+		}
+	}
+	lower := strings.ToLower(haystack.String())
+	return strings.Contains(lower, "server_is_overloaded") ||
+		strings.Contains(lower, "service_unavailable_error") ||
+		strings.Contains(lower, "servers are currently overloaded") ||
+		strings.Contains(lower, "overloaded")
+}
+
+// codexRetryableStatuses are the statuses an overload can arrive with. The
+// executor surfaces a fleet-wide overload as 502 or 503, and a per-model one as
+// 429.
+func codexRetryableStatuses(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// isCodexCapacityStatusErr reports whether err is a capacity or overload
+// rejection the attempt may retry, in either of the shapes the executors
+// produce.
 func isCodexCapacityStatusErr(err error) bool {
 	switch typed := err.(type) {
 	case statusErr:
-		return typed.code == http.StatusTooManyRequests && isCodexTransientCapacityError([]byte(typed.msg))
-	case *cliproxyauth.Error:
-		if typed == nil || typed.HTTPStatus != http.StatusTooManyRequests {
+		if !codexRetryableStatuses(typed.code) {
 			return false
 		}
-		return isCodexTransientCapacityError([]byte(typed.Message))
+		return isCodexTransientCapacityError([]byte(typed.msg)) || isCodexTransientOverloadError([]byte(typed.msg))
+	case *cliproxyauth.Error:
+		if typed == nil || !codexRetryableStatuses(typed.HTTPStatus) {
+			return false
+		}
+		return isCodexTransientCapacityError([]byte(typed.Message)) || isCodexTransientOverloadError([]byte(typed.Message))
 	}
 	return false
 }

@@ -13,6 +13,7 @@ package codexclientver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -25,15 +26,21 @@ const (
 	// releaseURL is the official Codex CLI release feed. "latest" excludes
 	// prereleases, which is the client a normal install is running.
 	releaseURL = "https://api.github.com/repos/openai/codex/releases/latest"
+	// npmLatestURL is the published @openai/codex version, the same one the
+	// GitHub release tag names.
+	npmLatestURL = "https://registry.npmjs.org/@openai/codex/latest"
+	// jsDelivrLatestURL is the same document behind a CDN that answers from
+	// networks the registry's origin refuses.
+	jsDelivrLatestURL = "https://cdn.jsdelivr.net/npm/@openai/codex/package.json"
 	// refreshEvery bounds how often a process asks GitHub. Discovery and
 	// request handling share the cached answer.
 	refreshEvery = 30 * time.Minute
 	// emergencyFloor is presented until the release feed answers. ChatGPT
 	// rejected gpt-6.1-sol for 0.149.1 and for the manifest's own
-	// minimal_client_version of 0.153.0, and accepted 0.159.1, which was the
-	// stable CLI the day that was checked. The feed replaces this as soon as
-	// it answers with a version that is not older.
-	emergencyFloor = "0.159.1"
+	// minimal_client_version of 0.153.0; 0.172.0 was the stable CLI on
+	// 2026-12-01 (rust-v0.172.0 on GitHub, 0.172.0 on npm). The feed replaces
+	// this as soon as it answers with a version that is not older.
+	emergencyFloor = "0.172.0"
 )
 
 // releaseFetcher returns the tag name of the newest stable Codex CLI release.
@@ -48,7 +55,7 @@ type memory struct {
 
 var (
 	state         memory
-	fetchRelease  releaseFetcher = fetchGitHubLatest
+	fetchRelease  releaseFetcher = fetchReleaseFromSources
 	releaseClient                = &http.Client{Timeout: 8 * time.Second}
 )
 
@@ -122,6 +129,73 @@ func Refresh(ctx context.Context) {
 	}
 	state.official = version
 	state.fetchedAt = time.Now()
+}
+
+// releaseSources are asked in order. GitHub's release feed answers with the tag
+// the CLI itself was built from; the npm registry and its CDN publish the same
+// version and are reachable from networks where api.github.com is throttled or
+// blocked. A wrong-but-lower answer cannot roll the process backwards
+// (Refresh keeps the newer cached value), so a fallback can only help.
+var releaseSources = []releaseFetcher{fetchGitHubLatest, fetchNPMLatest, fetchJSDelivrLatest}
+
+func fetchReleaseFromSources(ctx context.Context) (string, error) {
+	var lastErr error
+	for _, fetch := range releaseSources {
+		if fetch == nil {
+			continue
+		}
+		tag, err := fetch(ctx)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if normalizeVersion(tag) != "" {
+			return tag, nil
+		}
+		if tag != "" {
+			lastErr = errors.New("codex client version: unusable release tag " + tag)
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("codex client version: no release source answered")
+	}
+	return "", lastErr
+}
+
+func fetchNPMLatest(ctx context.Context) (string, error) {
+	return fetchVersionJSON(ctx, npmLatestURL, "version")
+}
+
+func fetchJSDelivrLatest(ctx context.Context) (string, error) {
+	return fetchVersionJSON(ctx, jsDelivrLatestURL, "version")
+}
+
+// fetchVersionJSON reads a version field from a JSON document.
+func fetchVersionJSON(ctx context.Context, endpoint, field string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "clirelay")
+	resp, err := releaseClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", errStatus(resp.StatusCode)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	version, _ := payload[field].(string)
+	return strings.TrimSpace(version), nil
 }
 
 func fetchGitHubLatest(ctx context.Context) (string, error) {

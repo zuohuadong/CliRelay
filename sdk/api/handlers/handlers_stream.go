@@ -408,11 +408,24 @@ const codexCapacityRetryDelay = time.Second
 // status alone would also match ordinary rate limits, which must keep their
 // existing handling.
 func modelCapacityStreamErr(err error) bool {
-	if err == nil || statusFromError(err) != http.StatusTooManyRequests {
+	if err == nil {
+		return false
+	}
+	status := statusFromError(err)
+	if status != http.StatusTooManyRequests && status != http.StatusBadGateway && status != http.StatusServiceUnavailable {
 		return false
 	}
 	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "at capacity") || strings.Contains(message, "model_at_capacity")
+	// "at capacity" is the model-scoped refusal; the overload wording is the
+	// fleet-wide one and behaves identically for the caller: nothing reached the
+	// client, and the same account usually answers the next second.
+	if strings.Contains(message, "at capacity") || strings.Contains(message, "model_at_capacity") {
+		return true
+	}
+	return strings.Contains(message, "server_is_overloaded") ||
+		strings.Contains(message, "service_unavailable_error") ||
+		strings.Contains(message, "servers are currently overloaded") ||
+		strings.Contains(message, "overloaded")
 }
 
 // waitStreamRetry waits for d unless the client goes away first.

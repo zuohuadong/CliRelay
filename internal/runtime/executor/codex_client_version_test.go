@@ -2,6 +2,7 @@ package executor
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/codexclientver"
@@ -24,10 +25,10 @@ func TestCodexRequestPresentsACurrentClient(t *testing.T) {
 	req = req.WithContext(withCodexRequestModel(req.Context(), "gpt-6.1-sol"))
 	applyCodexHeaders(req, &config.Config{}, nil, "token", false)
 
-	if got := req.Header.Get("Version"); got != "0.159.1" {
-		t.Fatalf("Version = %q, want the current client floor 0.159.1", got)
+	if got := req.Header.Get("Version"); got != currentCodexClient() {
+		t.Fatalf("Version = %q, want the current client floor", got)
 	}
-	if got := req.Header.Get("User-Agent"); got != "codex_cli_rs/0.159.1 (Mac OS 26.3.1; arm64) iTerm.app/3.6.9" {
+	if got := req.Header.Get("User-Agent"); got != "codex_cli_rs/"+currentCodexClient()+" (Mac OS 26.3.1; arm64) iTerm.app/3.6.9" {
 		t.Fatalf("User-Agent = %q", got)
 	}
 }
@@ -43,5 +44,29 @@ func TestManifestRecordsMinimalClientVersion(t *testing.T) {
 	t.Cleanup(restore)
 	if got := codexclientver.Required("gpt-6.1-sol"); got != "0.153.0" {
 		t.Fatalf("required = %q, want the manifest minimum above an older official client", got)
+	}
+}
+
+// ChatGPT pairs the Version header with the User-Agent: a request that presents
+// a current UA but no Version does not look like the CLI it claims to be, and a
+// pair that disagrees is rejected outright.
+func TestCodexVersionHeaderAlwaysPairsWithUserAgent(t *testing.T) {
+	codexclientver.ResetForTest()
+	t.Cleanup(codexclientver.ResetForTest)
+
+	req, err := http.NewRequest(http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = req.WithContext(withCodexRequestModel(req.Context(), "gpt-6.2-sol"))
+	applyCodexHeaders(req, &config.Config{}, nil, "token", false)
+
+	ua := req.Header.Get("User-Agent")
+	if !strings.HasPrefix(ua, "codex_cli_rs/") {
+		t.Fatalf("User-Agent = %q", ua)
+	}
+	uaVersion := strings.SplitN(strings.TrimPrefix(ua, "codex_cli_rs/"), " ", 2)[0]
+	if got := req.Header.Get("Version"); got != uaVersion {
+		t.Fatalf("Version = %q, User-Agent says %q", got, uaVersion)
 	}
 }

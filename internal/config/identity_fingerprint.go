@@ -15,7 +15,7 @@ const (
 	// `server_is_overloaded`, while `codex_cli_rs` succeeds from the same account.
 	// Spoofing only the User-Agent does not help, so both values move together.
 	// Update the version when the official CLI releases a new stable tag.
-	DefaultCodexFingerprintUserAgent     = "codex_cli_rs/0.149.1 (Mac OS 26.3.1; arm64) iTerm.app/3.6.9"
+	DefaultCodexFingerprintUserAgent     = "codex_cli_rs/0.172.0 (Mac OS 26.3.1; arm64) iTerm.app/3.6.9"
 	DefaultCodexFingerprintVersion       = ""
 	DefaultCodexFingerprintOriginator    = "codex_cli_rs"
 	DefaultCodexFingerprintWebsocketBeta = "responses_websockets=2026-02-06"

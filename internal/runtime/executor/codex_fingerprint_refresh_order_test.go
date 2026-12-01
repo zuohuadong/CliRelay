@@ -65,7 +65,7 @@ func TestCodexFingerprintRefreshCannotReplaceUnpersistedLearning(t *testing.T) {
 	})
 	first := httptest.NewRequest(http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", nil).WithContext(ctx)
 	applyCodexHeaders(first, cfg, auth, "test-token", false)
-	if got := first.Header.Get("User-Agent"); got != "codex_cli_rs/0.159.1 (Mac OS 26.3.1; arm64) learned" {
+	if got := first.Header.Get("User-Agent"); got != "codex_cli_rs/"+currentCodexClient()+" (Mac OS 26.3.1; arm64) learned" {
 		t.Fatalf("first request UA=%q, want the current client with the learned suffix", got)
 	}
 	select {
@@ -77,7 +77,7 @@ func TestCodexFingerprintRefreshCannotReplaceUnpersistedLearning(t *testing.T) {
 	waitCodexFingerprintRefreshIdle(t, accountKey)
 	replay := httptest.NewRequest(http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", nil)
 	applyCodexHeaders(replay, cfg, auth, "test-token", false)
-	if got := replay.Header.Get("User-Agent"); got != "codex_cli_rs/0.159.1 (Mac OS 26.3.1; arm64) learned" {
+	if got := replay.Header.Get("User-Agent"); got != "codex_cli_rs/"+currentCodexClient()+" (Mac OS 26.3.1; arm64) learned" {
 		t.Fatalf("old empty snapshot replaced learned UA: got %q", got)
 	}
 	persistOnce.Do(func() { close(persistRelease) })

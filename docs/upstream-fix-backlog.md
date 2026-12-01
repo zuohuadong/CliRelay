@@ -116,3 +116,58 @@ the handler synthesizes, non-streaming error bodies, and the websocket transport
 Both references agree: sub2api documents the same rule for its gateway
 (`sanitizeOpenAICapacityShedErrorCodeForClient`), and the v8 line classifies the
 same two codes as its capacity-shed signal.
+
+## Fleet overload has to be retried, not reported (2026-12-01)
+
+`server_is_overloaded` reaches the relay in two shapes and only one of them was
+retried. The 429 "selected model is at capacity" shape was already classified as
+retryable; ChatGPT's fleet-wide refusal arrives as **503/502** with
+
+```json
+{"error":{"message":"Our servers are currently overloaded. Please try again later.",
+          "type":"service_unavailable_error","code":"server_is_overloaded"}}
+```
+
+`isCodexCapacityStatusErr` matched only 429 and only the capacity wording, so
+this shape failed the attempt immediately — measured on this deployment at 3 of
+10 probes, and behind most of the 20% `failed` rows for `gpt-6.2-sol` /
+`gpt-6.1-sol` / `gpt-6.1-terra` in the 24h taxonomy above.
+
+Three places now agree on the same set:
+
+- `internal/runtime/executor/codex_capacity.go` — `codexRetryableStatuses`
+  (429/502/503) plus `isCodexTransientOverloadError`, so the same-account retry
+  and the bootstrap buffering treat overload exactly like capacity.
+- `sdk/api/handlers/handlers_stream.go` — `modelCapacityStreamErr` accepts the
+  same statuses and wordings, so the model-capacity marker is set for overload
+  too and the next turn starts with a member that can serve.
+- `sdk/cliproxy/retryhint/classify.go` — `overloaded`,
+  `server_is_overloaded`, `service_unavailable_error` join the throttling
+  phrases. Without them the message fell through to "exhausted allowance", and
+  the scheduler suspends the model on the account for a backoff that outlives
+  the spike.
+
+`retry-after` from the body or the header still wins when the refusal carries
+one (`parseRetryDelayWithHeaders`); the classification only decides *whether* the
+attempt is retried.
+
+## Codex client identity: 0.172.0, and Version must pair with User-Agent
+
+Upstream ChatGPT rejects a request whose `Version` header and `User-Agent` do not
+name the same client, and sub2api pairs them explicitly (`PairCodexClientIdentity`).
+Two defects here:
+
+1. The compiled floor was `0.159.1` and the default UA still said `0.149.1`, so a
+   fresh install presented a 15-release-old client until the first manifest
+   refresh. `emergencyFloor` is now `0.172.0` — the current stable CLI — and
+   `DefaultCodexFingerprintUserAgent` says the same.
+2. `raiseCodexPresentedClientVersion` returned early when the UA was already new
+   enough and left `Version` unset, which is its own rejection. It now always
+   sets `Version` to whatever the presented UA says, raises both when the model's
+   `minimal_client_version` is higher, and keeps a pre-release suffix (`-alpha.N`)
+   intact while replacing the base version.
+
+The release lookup also has a fallback chain now
+(`codexclientver.releaseSources`): GitHub latest → npm registry latest → jsDelivr.
+A blocked or rate-limited GitHub used to pin the advertised version at the
+compiled floor for as long as it stayed blocked.

@@ -104,6 +104,12 @@ var rateLimitPhrases = []string{
 	// thing everywhere else. Reading it as exhaustion would suspend the model on
 	// the account for a backoff that outlives the spike.
 	"at capacity", "model_at_capacity", "model_is_at_capacity",
+	// ChatGPT's own fleet-overload refusal: "Our servers are currently
+	// overloaded" with code server_is_overloaded / type
+	// service_unavailable_error. It is congestion, not an allowance that ran
+	// out, and reading it as exhaustion would suspend the model on the account
+	// for a backoff that outlives the spike.
+	"overloaded", "server_is_overloaded", "service_unavailable_error",
 	// Chinese relays: what New API-style gateways say when an upstream channel is
 	// saturated or a client calls too fast.
 	"请求过多", "请求过于频繁", "请求太频繁", "请求频繁", "访问过于频繁", "访问频繁",

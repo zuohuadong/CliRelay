@@ -156,18 +156,34 @@ func raiseCodexPresentedClientVersion(headers http.Header, model string) {
 		return
 	}
 	current := strings.TrimSpace(headers.Get("Version"))
+	uaVersion := codexVersionFromUserAgent(headers.Get("User-Agent"))
 	if current == "" {
-		current = codexVersionFromUserAgent(headers.Get("User-Agent"))
+		current = uaVersion
 	}
-	if current != "" && compareCodexClientVersion(current, required) >= 0 {
+	// A recognized UA version is what the identity actually presents; the
+	// Version header has to say the same thing. ChatGPT rejects a request whose
+	// Version and User-Agent disagree, and a request that omits Version
+	// entirely does not look like the CLI it claims to be.
+	presented := current
+	if uaVersion != "" && compareCodexClientVersion(uaVersion, presented) > 0 {
+		presented = uaVersion
+	}
+	if compareCodexClientVersion(presented, required) < 0 {
+		presented = required
+	}
+	if presented == "" {
 		return
 	}
-	headers.Set("Version", required)
+	if strings.TrimSpace(headers.Get("Version")) != presented {
+		headers.Set("Version", presented)
+	}
 	ua := headers.Get("User-Agent")
-	if ua == "" {
+	if ua == "" || uaVersion == "" {
 		return
 	}
-	headers.Set("User-Agent", replaceCodexVersionInUserAgent(ua, required))
+	if compareCodexClientVersion(uaVersion, presented) < 0 {
+		headers.Set("User-Agent", replaceCodexVersionInUserAgent(ua, presented))
+	}
 }
 
 func replaceCodexVersionInUserAgent(ua, version string) string {

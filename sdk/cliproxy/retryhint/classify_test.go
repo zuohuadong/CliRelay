@@ -217,3 +217,13 @@ func TestContainsWord(t *testing.T) {
 		}
 	}
 }
+
+// ChatGPT's fleet-overload refusal is congestion, so it must not be read as an
+// exhausted allowance: the scheduler suspends a model on the account when the
+// message looks like exhaustion, and the suspension outlives the spike.
+func TestCodexOverloadIsThrottlingNotExhaustion(t *testing.T) {
+	body := `{"error":{"message":"Our servers are currently overloaded. Please try again later.","type":"service_unavailable_error","code":"server_is_overloaded"}}`
+	if kind := ClassifyMessage(body); kind != KindRateLimit {
+		t.Fatalf("kind = %v, want KindRateLimit", kind)
+	}
+}

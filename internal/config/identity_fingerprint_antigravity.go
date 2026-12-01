@@ -5,12 +5,20 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/antigravityversion"
 )
 
 const (
-	DefaultAntigravityFingerprintVersion   = "2.35.2"
-	DefaultAntigravityFingerprintUserAgent = "antigravity/hub/" + DefaultAntigravityFingerprintVersion + " darwin/arm64"
+	// DefaultAntigravityFingerprintVersion is the fallback Hub release. The
+	// advertised identity follows the release the Hub actually ships; see
+	// antigravityversion.
+	DefaultAntigravityFingerprintVersion = antigravityversion.FallbackVersion
 )
+
+// DefaultAntigravityFingerprintUserAgent is the fallback identity: the Hub
+// User-Agent of the fallback release, including its pinned changelist.
+var DefaultAntigravityFingerprintUserAgent = antigravityversion.UserAgentFallback()
 
 // AntigravityIdentityFingerprintConfig configures Antigravity upstream identity headers.
 type AntigravityIdentityFingerprintConfig struct {
@@ -25,8 +33,8 @@ type AntigravityIdentityFingerprintConfig struct {
 func DefaultAntigravityIdentityFingerprint() AntigravityIdentityFingerprintConfig {
 	return AntigravityIdentityFingerprintConfig{
 		Enabled:       true,
-		UserAgent:     DefaultAntigravityFingerprintUserAgent,
-		Version:       DefaultAntigravityFingerprintVersion,
+		UserAgent:     antigravityversion.UserAgent(),
+		Version:       antigravityversion.Version(),
 		CustomHeaders: map[string]string{},
 	}
 }
@@ -40,10 +48,10 @@ func NormalizeAntigravityIdentityFingerprint(in AntigravityIdentityFingerprintCo
 	out.UserAgent = strings.TrimSpace(out.UserAgent)
 	out.Version = strings.TrimSpace(out.Version)
 	if out.UserAgent == "" {
-		out.UserAgent = DefaultAntigravityFingerprintUserAgent
+		out.UserAgent = antigravityversion.UserAgent()
 	}
 	if out.Version == "" {
-		out.Version = DefaultAntigravityFingerprintVersion
+		out.Version = antigravityversion.Version()
 	}
 	if out.CustomHeaders == nil {
 		out.CustomHeaders = map[string]string{}

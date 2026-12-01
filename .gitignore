@@ -37,6 +37,7 @@ docs/*
 !docs/multi-instance-node-bootstrap_CN.md
 !docs/multi-instance-deployment.md
 !docs/multi-instance-deployment_CN.md
+!docs/antigravity-account-policy_CN.md
 !docs/images/
 !docs/images/*.png
 !docs/internal-review/

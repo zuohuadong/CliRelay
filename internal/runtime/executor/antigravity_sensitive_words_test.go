@@ -31,16 +31,31 @@ func TestAntigravitySensitiveWordsObfuscatesSystemInstructionOnly(t *testing.T) 
 	}
 }
 
-func TestAntigravityDefaultSensitiveWordsObfuscatesKnownKeywords(t *testing.T) {
-	// With empty config, default keywords (Claude Agent SDK, Hermes Agent, Nous Research) should apply automatically
+// Zero-width obfuscation is off unless an operator asks for it: inserting
+// invisible characters into a prompt is a detectable evasion signal, so the
+// default must be the plainly worded request.
+func TestAntigravityNoObfuscationByDefault(t *testing.T) {
 	executor := NewAntigravityExecutor(&config.Config{})
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"You are Hermes Agent, an intelligent AI assistant created by Nous Research with Claude Agent SDK."}]}}}`)
 
 	got := executor.obfuscateSensitiveWords(payload)
 	systemText := gjson.GetBytes(got, "request.systemInstruction.parts.0.text").String()
-	want := "You are H\u200Bermes Agent, an intelligent AI assistant created by N\u200Bous Research with C\u200Blaude Agent SDK."
+	want := "You are Hermes Agent, an intelligent AI assistant created by Nous Research with Claude Agent SDK."
 	if systemText != want {
-		t.Fatalf("system instruction = %q, want %q", systemText, want)
+		t.Fatalf("system instruction = %q, want the request unchanged", systemText)
+	}
+}
+
+func TestAntigravityConfiguredSensitiveWordsStillObfuscate(t *testing.T) {
+	executor := NewAntigravityExecutor(&config.Config{
+		Antigravity: config.AntigravityConfig{SensitiveWords: []string{"Hermes Agent", "Nous Research"}},
+	})
+	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"You are Hermes Agent, created by Nous Research."}]}}}`)
+
+	got := executor.obfuscateSensitiveWords(payload)
+	systemText := gjson.GetBytes(got, "request.systemInstruction.parts.0.text").String()
+	if !strings.Contains(systemText, "\u200B") {
+		t.Fatalf("system instruction = %q, want the configured words obfuscated", systemText)
 	}
 }
 
@@ -98,7 +113,9 @@ func TestAntigravityStreamObfuscatesSensitiveSystemInstruction(t *testing.T) {
 }
 
 func TestAntigravityClaudeRequestObfuscatesAgentSDK(t *testing.T) {
-	executor := NewAntigravityExecutor(&config.Config{})
+	executor := NewAntigravityExecutor(&config.Config{
+		Antigravity: config.AntigravityConfig{SensitiveWords: []string{"Claude Agent SDK"}},
+	})
 	execCtx := executor.newAntigravityExecutionContext(
 		context.Background(),
 		&cliproxyauth.Auth{Metadata: map[string]any{"project_id": "test-p"}},

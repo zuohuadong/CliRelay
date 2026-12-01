@@ -23,7 +23,7 @@ import (
 // when they drifted apart the upstream answered them differently, and the probe
 // — on the older version — was served a coarser quota view than the account
 // actually had.
-const antigravityProbeUserAgent = antigravityauth.ClientUserAgent
+var antigravityProbeUserAgent = antigravityauth.ClientUserAgent
 
 // antigravityHosts is ordered sandbox-first. The sandbox host is the one that
 // stays reachable when the production host is shedding load with 429s.

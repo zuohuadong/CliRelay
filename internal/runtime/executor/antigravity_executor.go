@@ -29,24 +29,29 @@ const (
 	antigravityStreamPath          = "/v1internal:streamGenerateContent"
 	antigravityGeneratePath        = "/v1internal:generateContent"
 	antigravityModelsPath          = "/v1internal:fetchAvailableModels"
-	// Shared with the account status probe. The two had drifted to different
-	// versions, so CloudCode saw one account as two different clients and
-	// served the older one a reduced model set.
-	defaultAntigravityAgent = antigravityauth.ClientUserAgent
-	antigravityAuthType     = "antigravity"
-	refreshSkew             = 3000 * time.Second
-	systemInstruction       = "You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.**Absolute paths only****Proactiveness**"
+	antigravityAuthType            = "antigravity"
+	refreshSkew                    = 3000 * time.Second
+	systemInstruction              = "You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.**Absolute paths only****Proactiveness**"
 )
 
-// DefaultAntigravitySensitiveWords returns the built-in list of sensitive words/phrases
-// to obfuscate with zero-width characters in Antigravity system instructions.
-// This mitigates upstream keyword-triggered 429 RESOURCE_EXHAUSTED errors.
+// defaultAntigravityAgent is the fallback Hub identity, shared with the account
+// status probe. The two had drifted to different versions, so CloudCode saw one
+// account as two different clients and served the older one a reduced model
+// set. Requests use antigravityversion.UserAgent(), which carries the tracked
+// release and its changelist; this value is what the probe and tests compare to.
+var defaultAntigravityAgent = antigravityauth.ClientUserAgent
+
+// DefaultAntigravitySensitiveWords returns the built-in list of sensitive
+// words/phrases to obfuscate with zero-width characters in Antigravity system
+// instructions.
+//
+// It is deliberately empty. The obfuscation avoided an occasional keyword-
+// triggered 429 RESOURCE_EXHAUSTED, but inserting zero-width characters into a
+// prompt is itself a detectable evasion signal: once a sample is inspected, the
+// insertion is proof of intent, which costs more than the 429 it dodged. An
+// operator who still wants it lists `antigravity.sensitive-words` explicitly.
 func DefaultAntigravitySensitiveWords() []string {
-	return []string{
-		"Claude Agent SDK",
-		"Hermes Agent",
-		"Nous Research",
-	}
+	return nil
 }
 
 // AntigravityExecutor proxies requests to the antigravity upstream.

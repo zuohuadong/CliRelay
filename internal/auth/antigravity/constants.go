@@ -1,6 +1,8 @@
 // Package antigravity provides OAuth2 authentication functionality for the Antigravity provider.
 package antigravity
 
+import "github.com/router-for-me/CLIProxyAPI/v6/internal/antigravityversion"
+
 // OAuth client credentials and configuration
 const (
 	CallbackPort = 51121
@@ -44,8 +46,11 @@ const (
 //
 // Keep this in step with the shipping Hub release when models start coming back
 // missing or with a flattened quota view.
-const ClientVersion = "2.35.2"
+const ClientVersion = antigravityversion.FallbackVersion
 
 // ClientUserAgent is the header the Antigravity Hub's language server sends on
-// its own CloudCode calls.
-const ClientUserAgent = "antigravity/hub/" + ClientVersion + " darwin/arm64"
+// its own CloudCode calls, as of the fallback release. Callers that can afford
+// the tracked release should use antigravityversion.UserAgent() instead: the
+// Hub appends a per-release changelist ("cl=") that this constant cannot carry
+// once the manifest has moved.
+var ClientUserAgent = antigravityversion.UserAgentFallback()

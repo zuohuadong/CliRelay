@@ -117,6 +117,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if !reflect.DeepEqual(oldCfg.Antigravity.SensitiveWords, newCfg.Antigravity.SensitiveWords) {
 		changes = append(changes, fmt.Sprintf("antigravity.sensitive-words: %d -> %d", len(oldCfg.Antigravity.SensitiveWords), len(newCfg.Antigravity.SensitiveWords)))
 	}
+	if oldCfg.Antigravity.TOSPauseWindow != newCfg.Antigravity.TOSPauseWindow {
+		changes = append(changes, fmt.Sprintf("antigravity.tos-pause-window: %s -> %s", oldCfg.Antigravity.TOSPauseWindow, newCfg.Antigravity.TOSPauseWindow))
+	}
 
 	if oldCfg.Routing.Strategy != newCfg.Routing.Strategy {
 		changes = append(changes, fmt.Sprintf("routing.strategy: %s -> %s", oldCfg.Routing.Strategy, newCfg.Routing.Strategy))

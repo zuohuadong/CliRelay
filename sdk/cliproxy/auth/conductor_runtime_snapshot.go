@@ -18,6 +18,11 @@ type runtimeConfigSnapshot struct {
 	BedrockKey          []runtimeBedrockKeyConfig
 	VertexCompatAPIKey  []runtimeAPIKeyModelConfig
 	OpenAICompatibility []runtimeOpenAICompatibilityConfig
+	// AntigravityTOSPauseWindow is how long a credential is benched after an
+	// Antigravity TOS_VIOLATION; AntigravityTOSPauseEnabled reports whether that
+	// bench applies at all (see antigravity.tos-pause-window).
+	AntigravityTOSPauseWindow  time.Duration
+	AntigravityTOSPauseEnabled bool
 }
 
 type runtimeRoutingConfigSnapshot struct {
@@ -103,7 +108,33 @@ type runtimeModelAliasEntry struct {
 func (m runtimeModelAliasEntry) GetName() string  { return m.Name }
 func (m runtimeModelAliasEntry) GetAlias() string { return m.Alias }
 
-var emptyRuntimeConfigSnapshot = &runtimeConfigSnapshot{}
+// emptyRuntimeConfigSnapshot is what a manager with no loaded configuration
+// answers. Antigravity's TOS bench stays on here: a suspension must not be
+// downgraded to a per-model 403 cooldown just because no config was snapshotted
+// yet (a fresh manager, a test, or the first request after start).
+var emptyRuntimeConfigSnapshot = &runtimeConfigSnapshot{
+	AntigravityTOSPauseWindow:  defaultAntigravityTOSPauseWindow,
+	AntigravityTOSPauseEnabled: true,
+}
+
+// antigravityTOSPauseWindow resolves the configured bench for a suspended
+// Antigravity credential. An empty snapshot (no config yet) keeps the package
+// default so a TOS 403 is never handled as an ordinary permission refusal.
+func antigravityTOSPauseWindow(cfg *sdkconfig.Config) time.Duration {
+	if cfg == nil {
+		return defaultAntigravityTOSPauseWindow
+	}
+	window, _ := cfg.Antigravity.ParsedTOSPauseWindow()
+	return window
+}
+
+func antigravityTOSPauseEnabled(cfg *sdkconfig.Config) bool {
+	if cfg == nil {
+		return true
+	}
+	_, enabled := cfg.Antigravity.ParsedTOSPauseWindow()
+	return enabled
+}
 
 func newRuntimeConfigSnapshot(cfg *sdkconfig.Config) *runtimeConfigSnapshot {
 	if cfg == nil {
@@ -124,6 +155,9 @@ func newRuntimeConfigSnapshot(cfg *sdkconfig.Config) *runtimeConfigSnapshot {
 		BedrockKey:          cloneRuntimeBedrockKeyConfigs(cfg.BedrockKey),
 		VertexCompatAPIKey:  cloneRuntimeAPIKeyModelConfigs(cfg.VertexCompatAPIKey),
 		OpenAICompatibility: cloneRuntimeOpenAICompatibilityConfigs(cfg.OpenAICompatibility),
+
+		AntigravityTOSPauseWindow:  antigravityTOSPauseWindow(cfg),
+		AntigravityTOSPauseEnabled: antigravityTOSPauseEnabled(cfg),
 	}
 }
 

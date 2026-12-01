@@ -47,44 +47,76 @@ func antigravityTOSAppealURL(message string) string {
 	return ""
 }
 
-// disableAntigravityForTOS removes a suspended credential from routing for good
-// and records why, so the console can show the account as disabled instead of
-// as a temporarily cooled model.
+// defaultAntigravityTOSPauseWindow is used when no configuration has been
+// snapshotted yet, so a TOS 403 is still handled as the account-level refusal it
+// is rather than as a per-model permission error.
+const defaultAntigravityTOSPauseWindow = 30 * time.Minute
+
+// pauseAntigravityForTOS benches a credential that Google suspended for a Terms
+// of Service violation, and records why.
 //
-// MarkResult persists the auth after this returns, and every store mirrors
-// Auth.Disabled into the credential's `disabled` key, so the decision survives
-// a restart. Re-enabling the account is then an explicit operator action after
-// the appeal succeeds.
-func disableAntigravityForTOS(auth *Auth, failure *Error, now time.Time) {
+// It used to disable the credential for good, which took the whole account out
+// of routing on the first 403 and needed an operator to put it back — including
+// when the suspension was later lifted. A bench keeps the account out of the
+// scheduler for the configured window (antigravity.tos-pause-window) while the
+// appeal is pending, then lets a restored account return on its own. The
+// credential is deliberately not marked Disabled: nothing about the token is
+// broken, the upstream is refusing the account, and re-enabling it by hand is
+// then unnecessary.
+func pauseAntigravityForTOS(auth *Auth, failure *Error, now time.Time, window time.Duration) {
 	if auth == nil {
 		return
 	}
-	auth.Disabled = true
-	auth.Status = StatusDisabled
+	if window <= 0 {
+		window = defaultAntigravityTOSPauseWindow
+	}
+	until := now.Add(window)
+	message := "account suspended for Terms of Service violation; paused until " + until.Format(time.RFC3339)
+	appealURL := antigravityTOSAppealURL(failure.Message)
+
+	auth.Status = StatusError
 	auth.Unavailable = true
-	auth.NextRetryAfter = time.Time{}
+	auth.NextRetryAfter = until
 	auth.UpdatedAt = now
 	auth.LastError = cloneError(failure)
-	auth.StatusMessage = "account suspended for Terms of Service violation"
-	if appealURL := antigravityTOSAppealURL(failure.Message); appealURL != "" {
-		if auth.Metadata == nil {
-			auth.Metadata = make(map[string]any, 2)
-		}
-		auth.Metadata["tos_violation"] = true
+	auth.StatusMessage = message
+	if auth.Metadata == nil {
+		auth.Metadata = make(map[string]any, 3)
+	}
+	auth.Metadata["tos_violation"] = true
+	auth.Metadata["tos_pause_until"] = until.Format(time.RFC3339)
+	if appealURL != "" {
 		auth.Metadata["appeal_url"] = appealURL
-		log.Warnf("antigravity auth %s suspended for TOS_VIOLATION; appeal: %s", auth.ID, appealURL)
+		log.Warnf("antigravity auth %s suspended for TOS_VIOLATION, paused %s; appeal: %s", auth.ID, window, appealURL)
 	} else {
-		log.Warnf("antigravity auth %s suspended for TOS_VIOLATION", auth.ID)
+		log.Warnf("antigravity auth %s suspended for TOS_VIOLATION, paused %s", auth.ID, window)
 	}
 	for _, state := range auth.ModelStates {
 		if state == nil {
 			continue
 		}
-		state.Status = StatusDisabled
+		state.Status = StatusError
 		state.Unavailable = true
-		state.NextRetryAfter = time.Time{}
-		state.StatusMessage = auth.StatusMessage
+		state.NextRetryAfter = until
+		state.StatusMessage = message
 		state.LastError = cloneError(failure)
 		state.UpdatedAt = now
 	}
+}
+
+// antigravityTOSPauseFor resolves the bench configured for this credential's
+// tenant. The boolean reports whether the bench applies at all.
+func (s cooldownService) antigravityTOSPauseFor(auth *Auth) (time.Duration, bool) {
+	if auth == nil {
+		return defaultAntigravityTOSPauseWindow, true
+	}
+	snapshot := s.manager.currentRuntimeConfigForTenant(auth.TenantID)
+	if snapshot == nil || !snapshot.AntigravityTOSPauseEnabled {
+		return 0, false
+	}
+	window := snapshot.AntigravityTOSPauseWindow
+	if window <= 0 {
+		window = defaultAntigravityTOSPauseWindow
+	}
+	return window, true
 }

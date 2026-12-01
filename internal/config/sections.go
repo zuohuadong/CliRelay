@@ -1,5 +1,10 @@
 package config
 
+import (
+	"strings"
+	"time"
+)
+
 // PostgresConfig holds the runtime primary database connection settings.
 type PostgresConfig struct {
 	DSN          string `yaml:"dsn" json:"-"`
@@ -239,8 +244,41 @@ type PayloadModelRule struct {
 
 // AntigravityConfig configures provider-wide Antigravity request behavior.
 type AntigravityConfig struct {
-	// SensitiveWords is a list of words to obfuscate with zero-width characters in system instructions.
+	// SensitiveWords is a list of words to obfuscate with zero-width characters
+	// in system instructions. It is empty by default: inserting zero-width
+	// characters into a prompt is itself a detectable evasion signal, and the
+	// occasional 429 it avoids is cheaper than being recognised for it. Set it
+	// explicitly to keep the old behaviour.
 	SensitiveWords []string `yaml:"sensitive-words,omitempty" json:"sensitive-words,omitempty"`
+
+	// TOSPauseWindow is how long a credential stays benched after Google answers
+	// 403 PERMISSION_DENIED / TOS_VIOLATION. Empty uses
+	// DefaultAntigravityTOSPauseWindow; "off" disables the pause so the refusal
+	// is handled as an ordinary 403 cooldown.
+	TOSPauseWindow string `yaml:"tos-pause-window,omitempty" json:"tos-pause-window,omitempty"`
+}
+
+// DefaultAntigravityTOSPauseWindow is the default bench for a credential that
+// Google suspended for a Terms of Service violation. It is deliberately finite:
+// the account has to be appealed or replaced either way, and a pause lets a
+// restored account come back without an operator touching the file.
+const DefaultAntigravityTOSPauseWindow = 30 * time.Minute
+
+// ParsedTOSPauseWindow resolves TOSPauseWindow. The boolean reports whether the
+// pause applies at all.
+func (a AntigravityConfig) ParsedTOSPauseWindow() (time.Duration, bool) {
+	raw := strings.ToLower(strings.TrimSpace(a.TOSPauseWindow))
+	switch raw {
+	case "off", "none", "never", "disabled":
+		return 0, false
+	case "", "default":
+		return DefaultAntigravityTOSPauseWindow, true
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed <= 0 {
+		return DefaultAntigravityTOSPauseWindow, true
+	}
+	return parsed, true
 }
 
 // CloakConfig configures request cloaking for non-Claude-Code clients.

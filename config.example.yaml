@@ -294,14 +294,27 @@ quota-exceeded:
   switch-preview-model: true # Whether to automatically switch to a preview model when a quota is exceeded
 
 # Antigravity provider behavior.
-# By default, CliRelay automatically obfuscates known upstream-filtering keywords (like Claude Agent SDK, Hermes Agent, Nous Research)
-# with zero-width spaces in system instructions to prevent false 429 RESOURCE_EXHAUSTED errors.
-# You can explicitly configure additional sensitive words or override the list:
+#
+# sensitive-words: zero-width obfuscation of system-instruction keywords is OFF
+# by default. It dodged the occasional keyword-triggered 429 RESOURCE_EXHAUSTED,
+# but invisible characters inside a prompt are themselves a detectable evasion
+# signal, so the default request is worded plainly. List words here only if you
+# still want the old behaviour.
 # antigravity:
-#   sensitive-words:             # optional: words to obfuscate with zero-width characters in system instructions
+#   sensitive-words:
 #     - "Claude Agent SDK"
 #     - "Hermes Agent"
 #     - "Nous Research"
+#
+#   tos-pause-window: 30m        # how long a credential is benched after Google
+#                                # answers 403 PERMISSION_DENIED / TOS_VIOLATION.
+#                                # Empty means 30m; "off" treats the refusal as an
+#                                # ordinary 403 cooldown instead. The credential is
+#                                # never disabled: a restored account returns on its
+#                                # own once the window passes.
+#
+# The Antigravity client identity (User-Agent with its Hub release and build
+# changelist) follows the release the Hub ships and needs no configuration.
 
 # Routing strategy for selecting credentials when multiple match.
 # The first start stores this section in the database and removes it from this

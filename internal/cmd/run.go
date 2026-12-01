@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/antigravityversion"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/api"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/api/middleware"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/billing"
@@ -89,6 +90,11 @@ func StartService(cfg *config.Config, configPath string, localPassword string) {
 		log.Errorf("failed to build proxy service: %v", err)
 		return
 	}
+
+	// The Antigravity upstream reads our identity out of the User-Agent and
+	// answers a stale release with a reduced model set, so the release the Hub
+	// ships has to be tracked rather than hardcoded.
+	antigravityversion.StartUpdater(runCtx)
 	defer closeClusterOnShutdown(runCtx, coordinator)()
 
 	err = service.Run(runCtx)
@@ -151,6 +157,7 @@ func StartServiceBackground(cfg *config.Config, configPath string, localPassword
 		close(doneCh)
 		return cancelFn, doneCh
 	}
+	antigravityversion.StartUpdater(ctx)
 	stopClusterWatch := closeClusterOnShutdown(ctx, coordinator)
 
 	go func() {

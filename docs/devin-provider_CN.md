@@ -24,7 +24,7 @@
 CLIProxyAPI -devin-login [--no-browser]
 
 # 2. 面板：GET /v0/management/devin-auth-url → 返回要打开的 URL
-#    浏览器回到 GET /v0/management/devin-oauth-callback 后自动落盘
+#    浏览器回到 GET /v0/management/public/devin/oauth-callback 后自动落盘
 
 # 3. 面板：POST /v0/management/devin-oauth-import
 #    {"session_token": "devin-session-token$..."}
@@ -32,9 +32,14 @@ CLIProxyAPI -devin-login [--no-browser]
 
 PKCE verifier 只存在服务端（登录流程持有，回调时使用一次），不随 URL 外泄。
 
-面板走的是通用回调通道：面板 `POST /oauth-callback`（或浏览器直接命中
-`GET /devin-oauth-callback`）都会把 code 交给已登记的登录会话，由发起登录的流程完成换码，
-面板再通过 `/get-auth-status` 轮询结果——与 codex/claude/antigravity 的节奏一致。
+回调地址是 `/v0/management/public/devin/oauth-callback`，挂在公开路由组下：浏览器从
+app.devin.ai 跳回来时带的是 code 和 state，而不是管理密钥，若挂在需要鉴权的路由上，
+浏览器只会拿到 401。公开不代表可被冒用——code 必须配上发起登录时才生成、且从未离开
+服务端的 PKCE verifier 才能换取 token，state 也必须是本机仍挂着的会话。
+
+两条入口最终都汇到同一个已登记的登录会话：面板 `POST /oauth-callback`（面板把回调 URL
+里的 code 提出来）或浏览器直接命中上面的 GET。换码由发起登录的流程完成，面板再通过
+`/get-auth-status` 轮询结果——与 codex/claude/antigravity 的节奏一致。
 
 ## 3. 请求路径
 

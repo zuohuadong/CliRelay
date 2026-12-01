@@ -29,6 +29,7 @@ func seedModelChannels() []string {
 		"cline",
 		"opencode-go",
 		"antigravity",
+		"devin",
 		"xai",
 		"minimax",
 	}

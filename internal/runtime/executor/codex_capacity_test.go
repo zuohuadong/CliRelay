@@ -105,3 +105,28 @@ func TestCodexBootstrapBufferingIsOptIn(t *testing.T) {
 		t.Fatalf("with buffering off (the default) the handshake must be forwarded at once: %q", out)
 	}
 }
+
+// The upstream announces the output item before it writes anything into it, so
+// an overload that arrives next used to find the attempt already committed and
+// the turn unrecoverable. The announcement is not an answer.
+func TestCodexBootstrapBufferingHoldsItemAnnouncement(t *testing.T) {
+	const stream = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"in_progress\",\"output\":[]}}\n\n" +
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+		"event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"Our servers are currently overloaded. Please try again later.\",\"type\":\"service_unavailable_error\",\"code\":\"server_is_overloaded\"}}\n\n"
+	env := newCodexExecEnv(t, bootstrapBufferedConfig())
+	env.Upstream.respond = func(n int, _ codexWireCall) *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(stream)),
+		}
+	}
+
+	out, err := env.Do(t, codexCall{Auth: codexOAuthAuth(), From: "openai-response", Payload: `{"model":"gpt-6.2-sol","stream":true,"input":[]}`, Stream: true})
+	if len(out) != 0 {
+		t.Fatalf("the item announcement reached the client, committing the attempt: %q", out)
+	}
+	if err == nil || !isCodexCapacityStatusErr(err) {
+		t.Fatalf("stream error = %v, want a retryable overload rejection", err)
+	}
+}

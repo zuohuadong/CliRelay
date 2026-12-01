@@ -568,12 +568,17 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				if hasCodexMeaningfulOutputDelta(payload) {
 					sawOutputDelta = true
 				}
-				// A handshake and a rejection are not output; everything else is,
-				// a terminal success included.
+				// Only real content commits the attempt. A handshake, a rejection
+				// and an item announcement are not output: the announcement carries
+				// no text, and a fleet that refuses the turn right after it would
+				// leave the request unretryable for nothing. A finished item is the
+				// answer, whatever its kind, so it does commit.
 				switch eventType {
 				case "response.created", "response.in_progress", "response.failed", "error":
-				default:
+				case "response.completed", "response.incomplete", "response.output_item.done":
 					releaseBootstrap = true
+				default:
+					releaseBootstrap = hasCodexMeaningfulOutputDelta(payload)
 				}
 				switch eventType {
 				case "response.output_item.done":

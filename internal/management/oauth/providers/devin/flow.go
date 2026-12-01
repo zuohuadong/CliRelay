@@ -49,6 +49,11 @@ type SaveRecordFunc func(context.Context, *coreauth.Auth) (string, error)
 // WaitCallbackFunc waits for the callback file a delivered code lands in.
 type WaitCallbackFunc func(authDir, provider, state string, timeout time.Duration) (map[string]string, error)
 
+// CallbackPath is where Devin sends the browser back. It has to be reachable
+// without a management key — the redirect carries a code and a state, nothing
+// else — so it lives in the public route group.
+const CallbackPath = "/v0/management/public/devin/oauth-callback"
+
 // CallbackTargetFunc renders the absolute URL the browser gets redirected to.
 type CallbackTargetFunc func(path string) (string, error)
 
@@ -58,10 +63,15 @@ type OAuthLoginOptions struct {
 	AuthDir             string
 	ProxyURL            string
 	CallbackWaitTimeout time.Duration
-	CallbackTarget      CallbackTargetFunc
-	WaitCallback        WaitCallbackFunc
-	Sessions            SessionCallbacks
-	SaveRecord          SaveRecordFunc
+	// Headless asks app.devin.ai to show the code instead of redirecting. The
+	// panel needs it: its operator's browser cannot reach 127.0.0.1:<port> on
+	// this server, and Devin only redirects to that. The code is pasted back
+	// and redeemed through the same pending session either way.
+	Headless       bool
+	CallbackTarget CallbackTargetFunc
+	WaitCallback   WaitCallbackFunc
+	Sessions       SessionCallbacks
+	SaveRecord     SaveRecordFunc
 	// Auth is injectable for tests; nil builds the real service.
 	Auth exchangeService
 	// Now and GenerateState are injectable for tests.
@@ -102,16 +112,18 @@ func StartOAuthLogin(ctx context.Context, opts OAuthLoginOptions) (OAuthLoginRes
 		return OAuthLoginResult{}, fmt.Errorf("%w: %v", ErrPKCEGeneration, errPKCE)
 	}
 
-	callbackPath := "/devin-oauth-callback"
 	redirectURI := ""
-	if opts.CallbackTarget != nil {
-		target, errTarget := opts.CallbackTarget(callbackPath)
+	if !opts.Headless {
+		if opts.CallbackTarget == nil {
+			return OAuthLoginResult{}, fmt.Errorf("%w: callback target unavailable", ErrAuthURL)
+		}
+		target, errTarget := opts.CallbackTarget(CallbackPath)
 		if errTarget == nil {
 			redirectURI = target
 		}
-	}
-	if strings.TrimSpace(redirectURI) == "" {
-		return OAuthLoginResult{}, fmt.Errorf("%w: callback target unavailable", ErrAuthURL)
+		if strings.TrimSpace(redirectURI) == "" {
+			return OAuthLoginResult{}, fmt.Errorf("%w: callback target unavailable", ErrAuthURL)
+		}
 	}
 
 	// The URL is always built by the real service: a test double only needs to

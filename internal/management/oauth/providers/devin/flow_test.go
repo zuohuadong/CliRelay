@@ -3,6 +3,7 @@ package devin
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,11 @@ func TestStartOAuthLoginRegistersTheSessionAndReturnsTheURL(t *testing.T) {
 	if !strings.Contains(result.AuthURL, "redirect_uri=") {
 		t.Fatalf("auth url must carry the callback target: %q", result.AuthURL)
 	}
+	// The redirect target has to be the public route: app.devin.ai sends the
+	// browser there, and a browser has no management key to present.
+	if !strings.Contains(result.AuthURL, url.QueryEscape(CallbackPath)) {
+		t.Fatalf("auth url must point at the public callback %q: %q", CallbackPath, result.AuthURL)
+	}
 
 	select {
 	case <-done:
@@ -85,6 +91,41 @@ func TestStartOAuthLoginReportsTheStateFailure(t *testing.T) {
 	})
 	if !errors.Is(err, ErrStateGeneration) {
 		t.Fatalf("err = %v, want ErrStateGeneration", err)
+	}
+}
+
+// Headless is the panel's mode: Devin renders the code instead of redirecting,
+// because its redirect target is a loopback address the operator cannot reach.
+func TestStartOAuthLoginHeadlessAsksForTheCodeInstead(t *testing.T) {
+	done := make(chan struct{})
+	result, err := StartOAuthLogin(context.Background(), OAuthLoginOptions{
+		Config:   &config.Config{},
+		Auth:     fakeExchange{},
+		AuthDir:  t.TempDir(),
+		Headless: true,
+		CallbackTarget: func(string) (string, error) {
+			t.Fatal("headless mode must not need a callback target")
+			return "", nil
+		},
+		WaitCallback: func(_, _, _ string, _ time.Duration) (map[string]string, error) {
+			return map[string]string{"code": "the-code"}, nil
+		},
+		SaveRecord: func(context.Context, *coreauth.Auth) (string, error) { return "devin-user.json", nil },
+		Sessions:   SessionCallbacks{Complete: func(string) { close(done) }},
+	})
+	if err != nil {
+		t.Fatalf("StartOAuthLogin: %v", err)
+	}
+	if strings.Contains(result.AuthURL, "redirect_uri=") {
+		t.Fatalf("headless url must not carry a redirect_uri: %q", result.AuthURL)
+	}
+	if !strings.Contains(result.AuthURL, "cli_pkce_marker=1") {
+		t.Fatalf("headless url must ask for the marker page: %q", result.AuthURL)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("login did not complete")
 	}
 }
 

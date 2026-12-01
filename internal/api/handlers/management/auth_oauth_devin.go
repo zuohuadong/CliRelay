@@ -7,7 +7,7 @@ package management
 // operator gets one:
 //
 //	GET  /devin-auth-url        start the flow, return the URL to open
-//	GET  /devin-oauth-callback  where app.devin.ai redirects back (public)
+//	GET  /devin-oauth-callback  redirect target for a same-host install (public)
 //	POST /devin-oauth-import    paste an existing devin-session-token$… value
 //
 // The panel's generic POST /oauth-callback also works: both callback routes hand
@@ -27,10 +27,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// devinCallbackPath is where app.devin.ai sends the browser back. It lives in
-// the public group: the redirect carries a code and state, not a management key.
-const devinCallbackPath = "/v0/management/public/devin/oauth-callback"
-
 // devinService builds the auth service with the operator's proxy settings applied.
 func (h *Handler) devinService() *devinauth.DevinAuthService {
 	client := util.SetProxy(&h.cfg.SDKConfig, &http.Client{Timeout: 30 * time.Second})
@@ -47,9 +43,13 @@ func (h *Handler) RequestDevinToken(c *gin.Context) {
 		AuthDir:             authDir,
 		ProxyURL:            h.resolveOAuthProxyURL(c),
 		CallbackWaitTimeout: oauthCallbackWaitTimeout,
-		CallbackTarget:      h.managementCallbackURL,
-		WaitCallback:        WaitOAuthCallbackFile,
-		SaveRecord:          saveRecord,
+		// Headless: Devin only redirects to 127.0.0.1, which the operator's
+		// browser cannot reach on a remote install, so the page shows the code
+		// and the panel pastes it back into the pending session.
+		Headless:       true,
+		CallbackTarget: h.managementCallbackURL,
+		WaitCallback:   WaitOAuthCallbackFile,
+		SaveRecord:     saveRecord,
 		Sessions: devinprovider.SessionCallbacks{
 			Register:         registerSession,
 			SetError:         SetOAuthSessionError,
@@ -76,6 +76,9 @@ func (h *Handler) RequestDevinToken(c *gin.Context) {
 		"status": "ok",
 		"url":    result.AuthURL,
 		"state":  result.State,
+		// Devin's page shows the code; the panel must offer a paste box, not a
+		// "waiting for the redirect" screen.
+		"flow": "code",
 	})
 }
 

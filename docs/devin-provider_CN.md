@@ -23,8 +23,8 @@
 # 1. 命令行，浏览器或手工粘贴回调 URL / 授权码 / 现成 session token
 CLIProxyAPI -devin-login [--no-browser]
 
-# 2. 面板：GET /v0/management/devin-auth-url → 返回要打开的 URL
-#    浏览器回到 GET /v0/management/public/devin/oauth-callback 后自动落盘
+# 2. 面板：GET /v0/management/devin-auth-url → 返回要打开的 URL（flow=code，
+#    页面直接显示授权码，把码粘回面板即可；见下文"为什么不是重定向"）
 
 # 3. 面板：POST /v0/management/devin-oauth-import
 #    {"session_token": "devin-session-token$..."}
@@ -32,13 +32,21 @@ CLIProxyAPI -devin-login [--no-browser]
 
 PKCE verifier 只存在服务端（登录流程持有，回调时使用一次），不随 URL 外泄。
 
-回调地址是 `/v0/management/public/devin/oauth-callback`，挂在公开路由组下：浏览器从
+**为什么不是重定向**：app.devin.ai 的 CLI 登录只把浏览器往回送到 `127.0.0.1`，
+远端部署时运维者的浏览器根本到不了那台机器的回环地址；而且实际用下来，
+带自定义 `redirect_uri` 的 URL 会被 Devin 拒掉（页面直接报错）。所以面板这条链路
+走的是官方 CLI 的 headless 形态：URL 里不带 `redirect_uri`，只带 `cli_pkce_marker=1`，
+页面把 code 显示出来，运维者粘回面板，面板 `POST /oauth-callback` 交给同一份待完成会话。
+`/devin-auth-url` 因此返回 `flow: "code"`，面板据此显示粘贴框而不是"等待跳转"。
+
+同机部署（浏览器和网关在同一台机器）仍可用重定向：回调地址是
+`/v0/management/public/devin/oauth-callback`，挂在公开路由组下：浏览器从
 app.devin.ai 跳回来时带的是 code 和 state，而不是管理密钥，若挂在需要鉴权的路由上，
 浏览器只会拿到 401。公开不代表可被冒用——code 必须配上发起登录时才生成、且从未离开
 服务端的 PKCE verifier 才能换取 token，state 也必须是本机仍挂着的会话。
 
-两条入口最终都汇到同一个已登记的登录会话：面板 `POST /oauth-callback`（面板把回调 URL
-里的 code 提出来）或浏览器直接命中上面的 GET。换码由发起登录的流程完成，面板再通过
+两条入口最终都汇到同一个已登记的登录会话：面板 `POST /oauth-callback`（面板把粘贴框 /
+回调 URL 里的 code 提出来）或浏览器直接命中上面的 GET。换码由发起登录的流程完成，面板再通过
 `/get-auth-status` 轮询结果——与 codex/claude/antigravity 的节奏一致。
 
 ## 3. 请求路径

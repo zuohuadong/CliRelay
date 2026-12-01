@@ -65,13 +65,13 @@ func TestStartOAuthLoginRegistersTheSessionAndReturnsTheURL(t *testing.T) {
 	if !strings.Contains(result.AuthURL, "app.devin.ai/auth/cli/continue") {
 		t.Fatalf("auth url = %q", result.AuthURL)
 	}
-	if !strings.Contains(result.AuthURL, "redirect_uri=") {
-		t.Fatalf("auth url must carry the callback target: %q", result.AuthURL)
+	// Without the panel (WebUI false) the flow is the CLI's headless form: Devin
+	// renders the code instead of redirecting, so no redirect_uri is set.
+	if strings.Contains(result.AuthURL, "redirect_uri=") {
+		t.Fatalf("headless url must not carry a redirect_uri: %q", result.AuthURL)
 	}
-	// The redirect target has to be the public route: app.devin.ai sends the
-	// browser there, and a browser has no management key to present.
-	if !strings.Contains(result.AuthURL, url.QueryEscape(CallbackPath)) {
-		t.Fatalf("auth url must point at the public callback %q: %q", CallbackPath, result.AuthURL)
+	if !strings.Contains(result.AuthURL, "cli_pkce_marker=1") {
+		t.Fatalf("headless url must ask for the marker page: %q", result.AuthURL)
 	}
 
 	select {
@@ -94,19 +94,25 @@ func TestStartOAuthLoginReportsTheStateFailure(t *testing.T) {
 	}
 }
 
-// Headless is the panel's mode: Devin renders the code instead of redirecting,
-// because its redirect target is a loopback address the operator cannot reach.
-func TestStartOAuthLoginHeadlessAsksForTheCodeInstead(t *testing.T) {
+// The panel path has to answer Devin's one accepted redirect shape:
+// http://127.0.0.1:<port>/callback, served by the loopback forwarder.
+func TestStartOAuthLoginUsesTheLoopbackForwarderForThePanel(t *testing.T) {
 	done := make(chan struct{})
+	var startedProvider, startedTarget string
+	var stopped bool
 	result, err := StartOAuthLogin(context.Background(), OAuthLoginOptions{
-		Config:   &config.Config{},
-		Auth:     fakeExchange{},
-		AuthDir:  t.TempDir(),
-		Headless: true,
-		CallbackTarget: func(string) (string, error) {
-			t.Fatal("headless mode must not need a callback target")
-			return "", nil
+		Config:  &config.Config{},
+		Auth:    fakeExchange{},
+		AuthDir: t.TempDir(),
+		WebUI:   true,
+		CallbackTarget: func(path string) (string, error) {
+			return "http://127.0.0.1:8317" + path, nil
 		},
+		StartForwarder: func(_ int, provider, targetBase string) (CallbackForwarder, int, error) {
+			startedProvider, startedTarget = provider, targetBase
+			return "forwarder", 60123, nil
+		},
+		StopForwarder: func(context.Context, int, CallbackForwarder) { stopped = true },
 		WaitCallback: func(_, _, _ string, _ time.Duration) (map[string]string, error) {
 			return map[string]string{"code": "the-code"}, nil
 		},
@@ -116,16 +122,29 @@ func TestStartOAuthLoginHeadlessAsksForTheCodeInstead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartOAuthLogin: %v", err)
 	}
-	if strings.Contains(result.AuthURL, "redirect_uri=") {
-		t.Fatalf("headless url must not carry a redirect_uri: %q", result.AuthURL)
+	if startedProvider != "devin" {
+		t.Fatalf("forwarder provider = %q", startedProvider)
 	}
-	if !strings.Contains(result.AuthURL, "cli_pkce_marker=1") {
-		t.Fatalf("headless url must ask for the marker page: %q", result.AuthURL)
+	if !strings.HasSuffix(startedTarget, CallbackPath) {
+		t.Fatalf("forwarder target = %q, want it to end with %q", startedTarget, CallbackPath)
+	}
+	want := url.QueryEscape("http://127.0.0.1:60123/callback")
+	if !strings.Contains(result.AuthURL, "redirect_uri="+want) {
+		t.Fatalf("auth url must carry %q: %q", want, result.AuthURL)
+	}
+	if strings.Contains(result.AuthURL, "cli_pkce_marker") {
+		t.Fatalf("panel url must redirect, not ask for a code: %q", result.AuthURL)
 	}
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("login did not complete")
+	}
+	for i := 0; i < 50 && !stopped; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !stopped {
+		t.Fatal("forwarder was not stopped after the login finished")
 	}
 }
 

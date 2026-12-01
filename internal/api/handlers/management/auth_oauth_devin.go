@@ -43,10 +43,10 @@ func (h *Handler) RequestDevinToken(c *gin.Context) {
 		AuthDir:             authDir,
 		ProxyURL:            h.resolveOAuthProxyURL(c),
 		CallbackWaitTimeout: oauthCallbackWaitTimeout,
-		// Headless: Devin only redirects to 127.0.0.1, which the operator's
-		// browser cannot reach on a remote install, so the page shows the code
-		// and the panel pastes it back into the pending session.
-		Headless:       true,
+		// Devin only accepts http://127.0.0.1:<port>/callback and nothing else,
+		// so the flow answers it with a loopback forwarder that proxies to the
+		// public route below.
+		WebUI:          isWebUIRequest(c),
 		CallbackTarget: h.managementCallbackURL,
 		WaitCallback:   WaitOAuthCallbackFile,
 		SaveRecord:     saveRecord,
@@ -64,6 +64,8 @@ func (h *Handler) RequestDevinToken(c *gin.Context) {
 			writeError(c, http.StatusInternalServerError, "pkce_generation_failed", "生成 Devin OAuth 安全校验参数（PKCE）失败，请稍后重试")
 		case isError(err, devinprovider.ErrStateGeneration):
 			writeError(c, http.StatusInternalServerError, "state_generation_failed", "生成 Devin 登录状态标识（state）失败，请稍后重试")
+		case isError(err, devinprovider.ErrCallbackStart):
+			writeError(c, http.StatusInternalServerError, "callback_server_unavailable", "无法启动 Devin 登录的本地回调监听，请稍后重试")
 		case isError(err, devinprovider.ErrAuthURL):
 			writeError(c, http.StatusInternalServerError, "callback_server_unavailable", "无法确定 Devin 登录回调地址，请检查服务监听端口配置")
 		default:
@@ -72,14 +74,7 @@ func (h *Handler) RequestDevinToken(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"status": "ok",
-		"url":    result.AuthURL,
-		"state":  result.State,
-		// Devin's page shows the code; the panel must offer a paste box, not a
-		// "waiting for the redirect" screen.
-		"flow": "code",
-	})
+	c.JSON(http.StatusOK, oauthStartPayload(oauthFlowRedirect, result.AuthURL, result.State, oauthSessionExpiry(time.Now()), nil))
 }
 
 // HandleDevinOAuthCallback receives the browser redirect and hands the code to

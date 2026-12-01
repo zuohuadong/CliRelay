@@ -1,0 +1,197 @@
+From ec8eb1fc3c16f64f7bf4e05103814a38068189b9 Mon Sep 17 00:00:00 2001
+From: zhd <zhd@local>
+Date: Tue, 1 Dec 2026 17:14:52 +0800
+Subject: [PATCH] feat(add-account): offer Devin / Cognition in the panel
+
+The backend now serves the Devin provider (OAuth sign-in, 60 models, executor),
+but the panel had no way to reach it: the provider union, the add-account
+catalog and the auth-file provider list all stopped at the providers this repo
+knew about.
+
+- api-client: "devin" joins OAuthProvider and the web-UI supported list, so
+  startAuth calls /devin-auth-url like every other provider.
+- catalog: a browser entry for Devin. It reuses the generic callback handoff:
+  the server forwards the returned code to the flow that started it, so the panel
+  only has to paste the callback URL when the browser cannot reach the server.
+- auth-files: "devin" joins the known provider keys, so a devin-*.json shows up
+  with a Devin label instead of a raw type.
+- i18n: name and tagline in en, zh-CN and ru; the ru allowlist accepts the
+  product name unchanged.
+
+Verification:
+- bunx tsc --noEmit -p tsconfig.json
+- bun run lint (0 errors)
+- bun run --filter @code-proxy/admin-panel test (369 files / 3666 tests)
+---
+ .../components/__tests__/AddAccountDialog.test.tsx |  1 +
+ features/oauth-login/model/catalog.ts              | 14 ++++++++++++++
+ packages/api-client/src/dto/types.ts               |  1 +
+ packages/api-client/src/endpoints/oauth.ts         |  1 +
+ packages/domain/src/auth-files/authFiles.ts        |  2 +-
+ .../src/__tests__/ru-translation-coverage.test.ts  |  1 +
+ packages/i18n/src/locales/en.json                  |  4 ++++
+ packages/i18n/src/locales/ru.json                  |  4 ++++
+ packages/i18n/src/locales/zh-CN.json               |  4 ++++
+ .../__tests__/AuthFilesPage.oauth-dialog.test.tsx  |  1 +
+ 10 files changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/features/oauth-login/components/__tests__/AddAccountDialog.test.tsx b/features/oauth-login/components/__tests__/AddAccountDialog.test.tsx
+index f49b7d3..1fc4299 100644
+--- a/features/oauth-login/components/__tests__/AddAccountDialog.test.tsx
++++ b/features/oauth-login/components/__tests__/AddAccountDialog.test.tsx
+@@ -90,6 +90,7 @@ describe("AddAccountDialog", () => {
+       "Claude",
+       "Gemini CLI",
+       "Antigravity",
++      "Devin",
+       "Grok",
+       "iFlow",
+       "Qwen",
+diff --git a/features/oauth-login/model/catalog.ts b/features/oauth-login/model/catalog.ts
+index d8f35e7..f385fa4 100644
+--- a/features/oauth-login/model/catalog.ts
++++ b/features/oauth-login/model/catalog.ts
+@@ -1,6 +1,7 @@
+ import type { OAuthProvider } from "@code-proxy/api-client";
+ 
+ export type AccountProviderId =
++  | "devin"
+   | "codex"
+   | "anthropic"
+   | "gemini-cli"
+@@ -89,6 +90,17 @@ export const ACCOUNT_PROVIDERS: readonly AccountProvider[] = [
+     oauth: "antigravity",
+     callbackHint: "http://localhost:51121/oauth-callback",
+   },
++  {
++    // Devin signs in through the panel's generic callback handoff: the browser
++    // returns to the server, which forwards the code to the flow that started it.
++    id: "devin",
++    group: "browser",
++    icon: "",
++    copyKey: "devin",
++    methods: ["oauth"],
++    oauth: "devin",
++    callbackHint: "http://127.0.0.1:8317/devin-oauth-callback",
++  },
+   {
+     id: "xai",
+     group: "browser",
+@@ -138,6 +150,8 @@ const PROVIDER_ALIASES: Record<string, AccountProviderId> = {
+   "gemini-cli": "gemini-cli",
+   gemini: "gemini-cli",
+   antigravity: "antigravity",
++  devin: "devin",
++  cognition: "devin",
+   xai: "xai",
+   grok: "xai",
+   iflow: "iflow",
+diff --git a/packages/api-client/src/dto/types.ts b/packages/api-client/src/dto/types.ts
+index 2ccf836..2bf0822 100644
+--- a/packages/api-client/src/dto/types.ts
++++ b/packages/api-client/src/dto/types.ts
+@@ -436,6 +436,7 @@ export interface BedrockProviderConfig extends ProviderSimpleConfig {
+ }
+ 
+ export type OAuthProvider =
++  | "devin"
+   | "codex"
+   | "anthropic"
+   | "antigravity"
+diff --git a/packages/api-client/src/endpoints/oauth.ts b/packages/api-client/src/endpoints/oauth.ts
+index cba7bd5..d57c540 100644
+--- a/packages/api-client/src/endpoints/oauth.ts
++++ b/packages/api-client/src/endpoints/oauth.ts
+@@ -17,6 +17,7 @@ export interface CredentialImportInput {
+ }
+ 
+ const WEBUI_SUPPORTED: OAuthProvider[] = [
++  "devin",
+   "codex",
+   "anthropic",
+   "antigravity",
+diff --git a/packages/domain/src/auth-files/authFiles.ts b/packages/domain/src/auth-files/authFiles.ts
+index 3382ffa..5485785 100644
+--- a/packages/domain/src/auth-files/authFiles.ts
++++ b/packages/domain/src/auth-files/authFiles.ts
+@@ -1425,7 +1425,7 @@ export const formatPlanBadgeLabel = (planType: string | null | undefined): strin
+  */
+ // prettier-ignore
+ const KNOWN_AUTH_FILE_PROVIDER_KEYS = [
+-  "qwen", "kimi", "gemini", "gemini-cli", "aistudio", "claude", "codex", "antigravity", "iflow", "vertex",
++  "qwen", "kimi", "gemini", "gemini-cli", "aistudio", "claude", "codex", "antigravity", "devin", "iflow", "vertex",
+ ].sort((left, right) => right.length - left.length);
+ 
+ const trimAuthFileExtension = (name: string): string =>
+diff --git a/packages/i18n/src/__tests__/ru-translation-coverage.test.ts b/packages/i18n/src/__tests__/ru-translation-coverage.test.ts
+index 4736639..2841347 100644
+--- a/packages/i18n/src/__tests__/ru-translation-coverage.test.ts
++++ b/packages/i18n/src/__tests__/ru-translation-coverage.test.ts
+@@ -42,6 +42,7 @@ const SAME_AS_ENGLISH = new Set<string>([
+   "add_account.providers.anthropic.name",
+   "add_account.providers.gemini_cli.name",
+   "add_account.providers.antigravity.name",
++  "add_account.providers.devin.name",
+   "add_account.providers.xai.name",
+   "add_account.providers.iflow.name",
+   "add_account.providers.qwen.name",
+diff --git a/packages/i18n/src/locales/en.json b/packages/i18n/src/locales/en.json
+index fc99a57..5c5af12 100644
+--- a/packages/i18n/src/locales/en.json
++++ b/packages/i18n/src/locales/en.json
+@@ -4551,6 +4551,10 @@
+         "name": "Antigravity",
+         "tagline": "Google account · Antigravity quota"
+       },
++      "devin": {
++        "name": "Devin",
++        "tagline": "Cognition account · Devin models"
++      },
+       "xai": {
+         "name": "Grok",
+         "tagline": "SuperGrok / X Premium subscription"
+diff --git a/packages/i18n/src/locales/ru.json b/packages/i18n/src/locales/ru.json
+index a414cf8..9ea3d1f 100644
+--- a/packages/i18n/src/locales/ru.json
++++ b/packages/i18n/src/locales/ru.json
+@@ -6508,6 +6508,10 @@
+         "name": "Antigravity",
+         "tagline": "Аккаунт Google · квота Antigravity"
+       },
++      "devin": {
++        "name": "Devin",
++        "tagline": "Аккаунт Cognition · модели Devin"
++      },
+       "xai": {
+         "name": "Grok",
+         "tagline": "Подписка SuperGrok / X Premium"
+diff --git a/packages/i18n/src/locales/zh-CN.json b/packages/i18n/src/locales/zh-CN.json
+index cf6c814..52e99c4 100644
+--- a/packages/i18n/src/locales/zh-CN.json
++++ b/packages/i18n/src/locales/zh-CN.json
+@@ -5060,6 +5060,10 @@
+         "name": "Antigravity",
+         "tagline": "Google 账号 · Antigravity 额度"
+       },
++      "devin": {
++        "name": "Devin",
++        "tagline": "Cognition 账号 · Devin 模型"
++      },
+       "xai": {
+         "name": "Grok",
+         "tagline": "SuperGrok / X Premium 订阅账号"
+diff --git a/pages/auth-files/__tests__/AuthFilesPage.oauth-dialog.test.tsx b/pages/auth-files/__tests__/AuthFilesPage.oauth-dialog.test.tsx
+index 822f972..27c0f85 100644
+--- a/pages/auth-files/__tests__/AuthFilesPage.oauth-dialog.test.tsx
++++ b/pages/auth-files/__tests__/AuthFilesPage.oauth-dialog.test.tsx
+@@ -157,6 +157,7 @@ describe("AuthFilesPage add-account dialog", () => {
+       "Claude",
+       "Gemini CLI",
+       "Antigravity",
++      "Devin",
+       "Grok",
+       "iFlow",
+       "Qwen",
+-- 
+2.54.0 (Apple Git-157)
+

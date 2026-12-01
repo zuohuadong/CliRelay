@@ -6,123 +6,80 @@ package management
 // ends with a permanent session token. Three entry points cover the ways an
 // operator gets one:
 //
-//	GET  /devin-auth-url        start the browser flow, return the URL to open
+//	GET  /devin-auth-url        start the flow, return the URL to open
 //	GET  /devin-oauth-callback  where app.devin.ai redirects back (public)
 //	POST /devin-oauth-import    paste an existing devin-session-token$… value
 //
-// The PKCE verifier never leaves the server: it is parked per state until the
-// browser comes back, then used once.
+// The panel's generic POST /oauth-callback also works: both callback routes hand
+// the code to the pending OAuth session, which is what the started flow is
+// waiting on, and the verifier never leaves the server.
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	devinauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/devin"
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/misc"
+	devinprovider "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/devin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
-	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
 
-const (
-	devinCallbackPath   = "/devin-oauth-callback"
-	devinPendingTTL     = 10 * time.Minute
-	devinPendingMaxSize = 512
-)
+const devinCallbackPath = "/devin-oauth-callback"
 
-type devinPendingFlow struct {
-	verifier  string
-	createdAt time.Time
-}
-
-var devinPendingFlows = struct {
-	sync.Mutex
-	flows map[string]devinPendingFlow
-}{flows: make(map[string]devinPendingFlow)}
-
-// parkDevinFlow stores a PKCE verifier for one state.
-func parkDevinFlow(state, verifier string, now time.Time) {
-	if state == "" {
-		return
-	}
-	devinPendingFlows.Lock()
-	defer devinPendingFlows.Unlock()
-	if len(devinPendingFlows.flows) >= devinPendingMaxSize {
-		for key, flow := range devinPendingFlows.flows {
-			if now.Sub(flow.createdAt) > devinPendingTTL {
-				delete(devinPendingFlows.flows, key)
-			}
-		}
-	}
-	devinPendingFlows.flows[state] = devinPendingFlow{verifier: verifier, createdAt: now}
-}
-
-// takeDevinFlow reads and removes the verifier for a state.
-func takeDevinFlow(state string, now time.Time) (string, bool) {
-	if state == "" {
-		return "", false
-	}
-	devinPendingFlows.Lock()
-	defer devinPendingFlows.Unlock()
-	flow, ok := devinPendingFlows.flows[state]
-	if !ok {
-		return "", false
-	}
-	delete(devinPendingFlows.flows, state)
-	if now.Sub(flow.createdAt) > devinPendingTTL {
-		return "", false
-	}
-	return flow.verifier, true
-}
-
-// devinService builds the auth service with the request's proxy settings applied.
-func (h *Handler) devinService(ctx context.Context) *devinauth.DevinAuthService {
-	client := &http.Client{Timeout: 30 * time.Second}
-	if h != nil && h.cfg != nil {
-		client = util.SetProxy(&h.cfg.SDKConfig, client)
-	}
-	_ = ctx
+// devinService builds the auth service with the operator's proxy settings applied.
+func (h *Handler) devinService() *devinauth.DevinAuthService {
+	client := util.SetProxy(&h.cfg.SDKConfig, &http.Client{Timeout: 30 * time.Second})
 	return devinauth.NewDevinAuthService(client)
 }
 
-// RequestDevinToken starts the browser flow and returns the URL to open.
+// RequestDevinToken starts the flow and returns the URL to open.
 func (h *Handler) RequestDevinToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)
-	state, errState := misc.GenerateRandomState()
-	if errState != nil {
-		writeError(c, http.StatusInternalServerError, "state_generation_failed", "生成 Devin 登录状态标识失败，请稍后重试")
-		return
-	}
-	pkce, errPKCE := devinauth.GeneratePKCECodes()
-	if errPKCE != nil {
-		writeError(c, http.StatusInternalServerError, "pkce_generation_failed", "生成 Devin OAuth 安全校验参数（PKCE）失败，请稍后重试")
-		return
-	}
-	redirectURI, errCallback := h.managementCallbackURL(devinCallbackPath)
-	if errCallback != nil {
-		writeError(c, http.StatusInternalServerError, "callback_server_unavailable", "无法确定 Devin 登录回调地址，请检查服务监听端口配置")
-		return
-	}
+	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
 
-	parkDevinFlow(state, pkce.CodeVerifier, time.Now())
-	authURL := h.devinService(ctx).BuildAuthorizationURL(redirectURI, pkce.CodeChallenge, state)
+	result, err := devinprovider.StartOAuthLogin(ctx, devinprovider.OAuthLoginOptions{
+		Config:              h.cfg,
+		AuthDir:             authDir,
+		ProxyURL:            h.resolveOAuthProxyURL(c),
+		CallbackWaitTimeout: oauthCallbackWaitTimeout,
+		CallbackTarget:      h.managementCallbackURL,
+		WaitCallback:        WaitOAuthCallbackFile,
+		SaveRecord:          saveRecord,
+		Sessions: devinprovider.SessionCallbacks{
+			Register:         registerSession,
+			SetError:         SetOAuthSessionError,
+			Complete:         CompleteOAuthSession,
+			CompleteProvider: completeProvider,
+		},
+	})
+	if err != nil {
+		log.WithError(err).Warn("devin: failed to start the oauth flow")
+		switch {
+		case isError(err, devinprovider.ErrPKCEGeneration):
+			writeError(c, http.StatusInternalServerError, "pkce_generation_failed", "生成 Devin OAuth 安全校验参数（PKCE）失败，请稍后重试")
+		case isError(err, devinprovider.ErrStateGeneration):
+			writeError(c, http.StatusInternalServerError, "state_generation_failed", "生成 Devin 登录状态标识（state）失败，请稍后重试")
+		case isError(err, devinprovider.ErrAuthURL):
+			writeError(c, http.StatusInternalServerError, "callback_server_unavailable", "无法确定 Devin 登录回调地址，请检查服务监听端口配置")
+		default:
+			writeError(c, http.StatusInternalServerError, "oauth_start_failed", "发起 Devin 登录失败")
+		}
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"status":       "ok",
-		"url":          authURL,
-		"state":        state,
-		"redirect_uri": redirectURI,
+		"status": "ok",
+		"url":    result.AuthURL,
+		"state":  result.State,
 	})
 }
 
-// HandleDevinOAuthCallback completes the flow the browser was sent into.
+// HandleDevinOAuthCallback receives the browser redirect and hands the code to
+// the pending session, the same handoff POST /oauth-callback performs.
 func (h *Handler) HandleDevinOAuthCallback(c *gin.Context) {
-	ctx := detachedAuthContext(c)
 	state := strings.TrimSpace(c.Query("state"))
 	code := strings.TrimSpace(c.Query("code"))
 	errQuery := strings.TrimSpace(c.Query("error"))
@@ -135,43 +92,24 @@ func (h *Handler) HandleDevinOAuthCallback(c *gin.Context) {
 		h.renderDevinCallback(c, false, message)
 		return
 	}
-	if code == "" {
-		h.renderDevinCallback(c, false, "缺少授权码")
+	if state == "" || code == "" {
+		h.renderDevinCallback(c, false, "回调地址缺少 code 或 state")
 		return
 	}
-
-	verifier, ok := takeDevinFlow(state, time.Now())
-	if !ok {
-		h.renderDevinCallback(c, false, "登录会话已过期或 state 不匹配，请重新发起登录")
+	if _, errState := NormalizeOAuthProvider("devin"); errState != nil {
+		h.renderDevinCallback(c, false, "服务端未启用 Devin 登录")
 		return
 	}
-
-	service := h.devinService(ctx)
-	token, errExchange := service.ExchangeCodeForToken(ctx, code, verifier)
-	if errExchange != nil {
-		log.WithError(errExchange).Warn("devin: authorization code exchange failed")
-		h.renderDevinCallback(c, false, "授权码换取会话令牌失败")
+	if _, errWrite := WriteOAuthCallbackFileForPendingSession(h.cfg.AuthDir, "devin", state, code, ""); errWrite != nil {
+		log.WithError(errWrite).Warn("devin: callback handoff failed")
+		h.renderDevinCallback(c, false, "登录会话已过期，请重新发起 Devin 登录")
 		return
 	}
-
-	record, errRecord := service.CreateAuthRecord(ctx, devinauth.FormatSessionToken(token))
-	if errRecord != nil {
-		log.WithError(errRecord).Warn("devin: failed to build the credential record")
-		h.renderDevinCallback(c, false, "创建 Devin 凭证失败")
-		return
-	}
-	if _, errSave := h.saveTokenRecord(ctx, record); errSave != nil {
-		log.WithError(errSave).Warn("devin: failed to save the credential")
-		h.renderDevinCallback(c, false, "保存 Devin 凭证失败")
-		return
-	}
-
-	log.Infof("devin: signed in %s", record.Label)
 	h.renderDevinCallback(c, true, "")
 }
 
 // ImportDevinSessionToken stores a session token the operator already holds,
-// which covers machines where the browser flow cannot reach this server.
+// which covers machines where the browser cannot reach this server.
 func (h *Handler) ImportDevinSessionToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)
 	var body struct {
@@ -187,7 +125,7 @@ func (h *Handler) ImportDevinSessionToken(c *gin.Context) {
 		return
 	}
 
-	service := h.devinService(ctx)
+	service := h.devinService()
 	record, errRecord := service.CreateAuthRecord(ctx, token)
 	if errRecord != nil {
 		log.WithError(errRecord).Warn("devin: failed to build the credential record")
@@ -214,10 +152,12 @@ func (h *Handler) renderDevinCallback(c *gin.Context, ok bool, message string) {
 	status := http.StatusOK
 	title := "Authentication Complete"
 	detail := "You have successfully signed in to Devin. You may close this window."
+	accent := "#38bdf8"
 	if !ok {
 		status = http.StatusBadRequest
 		title = "Authentication Failed"
 		detail = message
+		accent = "#f87171"
 	}
 	c.Header("Content-Type", "text/html; charset=utf-8")
 	c.Status(status)
@@ -226,16 +166,13 @@ func (h *Handler) renderDevinCallback(c *gin.Context, ok bool, message string) {
 <style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;margin:0;background:#0f172a;color:#f8fafc}
 .card{background:#1e293b;padding:2.5rem;border-radius:12px;max-width:420px;text-align:center}h2{margin-top:0;color:%s}p{color:#94a3b8;font-size:15px}</style>
 </head><body><div class="card"><h2>%s</h2><p>%s</p></div></body></html>`,
-		title, map[bool]string{true: "#38bdf8", false: "#f87171"}[ok], title, messageOr(detail, "")))
+		title, accent, title, detail))
 }
 
-func messageOr(value, fallback string) string {
-	if strings.TrimSpace(value) == "" {
-		return fallback
+// isError reports whether err wraps target.
+func isError(err, target error) bool {
+	if err == nil || target == nil {
+		return false
 	}
-	return value
+	return err == target || strings.Contains(err.Error(), target.Error())
 }
-
-// ensure the credential type is referenced so an import trimmed in a future edit
-// cannot leave the import unused.
-var _ = coreauth.Auth{}

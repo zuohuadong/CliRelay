@@ -30,7 +30,11 @@ CLIProxyAPI -devin-login [--no-browser]
 #    {"session_token": "devin-session-token$..."}
 ```
 
-PKCE verifier 只存在服务端（按 state 暂存 10 分钟，一次有效），不随 URL 外泄。
+PKCE verifier 只存在服务端（登录流程持有，回调时使用一次），不随 URL 外泄。
+
+面板走的是通用回调通道：面板 `POST /oauth-callback`（或浏览器直接命中
+`GET /devin-oauth-callback`）都会把 code 交给已登记的登录会话，由发起登录的流程完成换码，
+面板再通过 `/get-auth-status` 轮询结果——与 codex/claude/antigravity 的节奏一致。
 
 ## 3. 请求路径
 
@@ -61,6 +65,20 @@ devin:
   base-url: ""               # 覆盖 reasoning 端点
   client-version: ""         # 覆盖 wire 里的客户端版本（默认跟随代码里的 CLI 构建号）
 ```
+
+## 4.1 面板
+
+面板（`kittors/codeProxy`）需要在 `ACCOUNT_PROVIDERS` 里有 Devin 条目才会出现"添加账号 →
+Devin"。本行的改动见 `patches/codeProxy-devin-add-account.patch`（分支
+`zuohuadong/codeProxy:feat/devin-account`）：
+
+- `OAuthProvider` 与 web-UI 支持列表加入 `devin`；
+- `catalog.ts` 增加 browser 分组的 Devin 条目；
+- `KNOWN_AUTH_FILE_PROVIDER_KEYS` 加入 `devin`，列表里显示 "Devin" 而非原始 type；
+- en / zh-CN / ru 文案。
+
+在面板改动合并前，仍然可以：CLI `-devin-login` 后由面板上传 `devin-*.json`，或调用
+`POST /v0/management/devin-oauth-import`。
 
 ## 5. 已知取舍（相对上游）
 

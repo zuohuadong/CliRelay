@@ -257,6 +257,8 @@ func NormalizeProvider(provider string) (string, error) {
 		return "qwen", nil
 	case "xai", "x-ai", "x.ai", "grok":
 		return "xai", nil
+	case "devin", "cognition", "devin-cli":
+		return "devin", nil
 	default:
 		return "", ErrUnsupportedFlow
 	}

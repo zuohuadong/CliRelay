@@ -283,6 +283,7 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) {
 		// and the tenant model library can still add to it.
 		models = sdkmodelcatalog.StaticModelDefinitionsByChannel("devin")
 		catalogRows, mappedOwners := oauthCatalogScope(a)
+		models = dropModelConfigDisabledModels(models, provider, catalogRows, mappedOwners)
 		models = appendOAuthProviderModelConfigs(models, provider, authKind, catalogRows, mappedOwners)
 		models = applyExcludedModels(models, excluded)
 	case "kimi":

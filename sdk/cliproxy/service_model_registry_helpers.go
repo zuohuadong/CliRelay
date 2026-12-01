@@ -279,6 +279,62 @@ func appendOAuthProviderModelConfigs(
 	return out
 }
 
+// dropModelConfigDisabledModels removes models the tenant switched off in the
+// model library. appendOAuthProviderModelConfigs can only add: a model that came
+// from the static catalog stays routable even when its row says enabled=false,
+// which made the panel's switch a no-op for catalog-backed providers.
+func dropModelConfigDisabledModels(
+	models []*ModelInfo,
+	provider string,
+	rows []oauthProviderModelConfigRow,
+	mappedOwners []string,
+) []*ModelInfo {
+	if len(models) == 0 || len(rows) == 0 {
+		return models
+	}
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return models
+	}
+	owners := modelConfigOwnerAliases(provider)
+	for _, owner := range mappedOwners {
+		if key := normalizeModelConfigOwner(owner); key != "" {
+			if owners == nil {
+				owners = make(map[string]struct{})
+			}
+			owners[key] = struct{}{}
+		}
+	}
+	if len(owners) == 0 {
+		return models
+	}
+	disabled := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		modelID := strings.ToLower(strings.TrimSpace(row.ModelID))
+		if modelID == "" || row.Enabled {
+			continue
+		}
+		if _, ok := owners[normalizeModelConfigOwner(row.OwnedBy)]; !ok {
+			continue
+		}
+		disabled[modelID] = struct{}{}
+	}
+	if len(disabled) == 0 {
+		return models
+	}
+	out := make([]*ModelInfo, 0, len(models))
+	for _, model := range models {
+		if model == nil {
+			continue
+		}
+		if _, off := disabled[strings.ToLower(strings.TrimSpace(model.ID))]; off {
+			continue
+		}
+		out = append(out, model)
+	}
+	return out
+}
+
 func oauthProviderModelConfigSourceAllowed(source string) bool {
 	switch strings.ToLower(strings.TrimSpace(source)) {
 	case "user", "seed", "openrouter":

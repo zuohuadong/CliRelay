@@ -48,6 +48,18 @@ PKCE verifier 换码。
 公开路由不代表可被冒用：code 必须配上发起登录时才生成、从未离开服务端的 verifier
 才能换取 token，state 也必须是本机仍挂着的会话。
 
+## 2.1 模型开启 / 关闭
+
+面板「模型」页里每个模型的启用开关对 devin 生效：注册时会把租户模型库里
+`enabled=false` 的行剔除（`dropModelConfigDisabledModels`），新增的行照旧合并进来。
+所以「只留能用的模型」是面板上的操作，不用改配置文件。
+
+这一点在本项目里尤其重要：Devin 的目录是固定表，而**能用哪些模型取决于账号套餐**。
+实测 Free 账号下 60 个 id 里只有 `swe-2-flash` 能出字，其余返回
+`not_found / This model is no longer available for your account`（HTTP 200，错误放在
+Connect 的 EndStream 帧里）。这种帧以前会被当成"没有内容"，表现为 200 + 空回复；
+现在会转成真实错误（`not_found` → 404），不会再假装成功。
+
 ## 3. 请求路径
 
 ```

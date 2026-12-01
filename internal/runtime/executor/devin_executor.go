@@ -350,6 +350,11 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				return
 			}
 			if flag&connectFlagEndStream != 0 {
+				if errUpstream := devinEndStreamError(payload); errUpstream != nil {
+					reporter.publishFailure(execCtx.Context)
+					out <- cliproxyexecutor.StreamChunk{Err: errUpstream}
+					return
+				}
 				break
 			}
 			frame, errFrame := parseDevinFrame(payload)
@@ -385,6 +390,48 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		}
 	}()
 	return &cliproxyexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}, nil
+}
+
+// devinEndStreamError turns the body of an end-stream frame into an error.
+//
+// Devin answers some refusals with HTTP 200 and an EndStream frame carrying
+// {"error":{"code":...,"message":...}} — a model the account's plan does not
+// include, for instance. Ignoring the frame yields an empty completion that
+// looks successful, so the message is surfaced as the failure it is.
+func devinEndStreamError(payload []byte) error {
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	var envelope struct {
+		Error *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if errUnmarshal := json.Unmarshal(trimmed, &envelope); errUnmarshal != nil || envelope.Error == nil {
+		return nil
+	}
+	message := strings.TrimSpace(envelope.Error.Message)
+	if message == "" {
+		message = strings.TrimSpace(envelope.Error.Code)
+	}
+	if message == "" {
+		message = "devin: upstream rejected the request"
+	}
+	code := http.StatusBadGateway
+	switch strings.ToLower(strings.TrimSpace(envelope.Error.Code)) {
+	case "not_found":
+		code = http.StatusNotFound
+	case "unauthenticated", "permission_denied":
+		code = http.StatusUnauthorized
+	case "resource_exhausted":
+		code = http.StatusTooManyRequests
+	}
+	if period := devinQuotaPeriod(message); period != "" {
+		log.Warnf("devin executor: %s usage quota exhausted", period)
+	}
+	return statusErr{code: code, msg: message}
 }
 
 // devinStatusErr maps an upstream refusal onto our status error, keeping the
@@ -438,6 +485,9 @@ func readDevinFrames(body io.Reader) (*devinAggregate, error) {
 			return nil, err
 		}
 		if flag&connectFlagEndStream != 0 {
+			if errUpstream := devinEndStreamError(payload); errUpstream != nil {
+				return nil, errUpstream
+			}
 			break
 		}
 		frame, errFrame := parseDevinFrame(payload)

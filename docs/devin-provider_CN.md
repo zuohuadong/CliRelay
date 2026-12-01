@@ -81,14 +81,24 @@ devin:
 
 ## 4.1 面板
 
-面板（`kittors/codeProxy`）需要在 `ACCOUNT_PROVIDERS` 里有 Devin 条目才会出现"添加账号 →
-Devin"。本行的改动见 `patches/codeProxy-devin-add-account.patch`（分支
-`zuohuadong/codeProxy:feat/devin-account`）：
+面板（上游是 `kittors/codeProxy`，不在我们的维护范围）需要在 `ACCOUNT_PROVIDERS` 里有
+Devin 条目才会出现"添加账号 → Devin"。改动只落在我们自己的 fork
+`zuohuadong/codeProxy`（`main` = 上游 `d716d0f` + 两个面板提交，旧历史留在
+`legacy/main-ba49553`），**不向上游提 PR**；同样的改动同时以补丁形式保存在本仓库
+`patches/codeProxy-devin-add-account.patch`，即使 fork 不可用也能手工打回去：
 
 - `OAuthProvider` 与 web-UI 支持列表加入 `devin`；
 - `catalog.ts` 增加 browser 分组的 Devin 条目；
 - `KNOWN_AUTH_FILE_PROVIDER_KEYS` 加入 `devin`，列表里显示 "Devin" 而非原始 type；
 - en / zh-CN / ru 文案。
+
+构建镜像时把前端指到 fork，而不是默认的上游仓库：
+
+```bash
+--build-arg FRONTEND_REPOSITORY=https://github.com/zuohuadong/codeProxy.git \
+--build-arg FRONTEND_REF=main \
+--build-arg FRONTEND_COMMIT=<fork main 的完整 SHA>
+```
 
 在面板改动合并前，仍然可以：CLI `-devin-login` 后由面板上传 `devin-*.json`，或调用
 `POST /v0/management/devin-oauth-import`。

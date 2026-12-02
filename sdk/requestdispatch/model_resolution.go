@@ -54,8 +54,10 @@ func ResolveRequestDetails(ctx context.Context, modelName string) (providers []s
 	}
 
 	if len(providers) == 0 {
+		// See the same mapping in sdk/api/handlers: a model no provider serves
+		// is a client asking for something this deployment does not have.
 		return nil, "", &sdklogging.ErrorMessage{
-			StatusCode: http.StatusBadGateway,
+			StatusCode: http.StatusNotFound,
 			Error:      fmt.Errorf("unknown provider for model %s", modelName),
 		}
 	}

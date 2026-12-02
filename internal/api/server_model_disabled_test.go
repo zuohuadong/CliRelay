@@ -313,9 +313,14 @@ func TestEnabledModelPassesGateOnResponsesWebsocket(t *testing.T) {
 		t.Fatalf("read reply: %v", err)
 	}
 	// With no upstream credentials the executor fails, but that failure must be
-	// the executor's, not the gate's: the model reached execution.
+	// the executor's, not the gate's: the model reached execution. Status alone
+	// cannot tell them apart any more — an unserved model is a 404 too — so the
+	// gate's own wording is what the assertion keys on.
 	body := string(reply)
-	if strings.Contains(body, "is disabled") || gjson.Get(body, "status").Int() == http.StatusNotFound {
+	if strings.Contains(body, "is disabled") {
 		t.Fatalf("enabled model was refused by the gate: %s", body)
+	}
+	if !strings.Contains(body, "unknown provider for model") && gjson.Get(body, "type").String() != "error" {
+		t.Fatalf("reply = %s, want the executor's failure", body)
 	}
 }

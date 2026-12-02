@@ -118,10 +118,12 @@ func TestUnreachableProxyIsNotReportedAsAClientCancellation(t *testing.T) {
 	if msg := executionError(context.Canceled); msg.StatusCode != 499 {
 		t.Fatalf("a cancelled request is answered with %d, want 499", msg.StatusCode)
 	}
-	if msg := executionError(errors.New("unexpected EOF")); msg.StatusCode != http.StatusInternalServerError {
+	// A defect this relay cannot attribute to the upstream or to selection stays
+	// a 500 (the classes that do not are covered in execution_status_test.go).
+	if msg := executionError(errors.New("invariant broken: no encoder")); msg.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("an unclassified failure is answered with %d, want 500", msg.StatusCode)
 	}
-	if msg := streamErrorMessageFromErr(errors.New("unexpected EOF")); msg.StatusCode != http.StatusInternalServerError {
+	if msg := streamErrorMessageFromErr(errors.New("invariant broken: no encoder")); msg.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("an unclassified stream failure is answered with %d, want 500", msg.StatusCode)
 	}
 }

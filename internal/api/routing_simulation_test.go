@@ -135,8 +135,11 @@ func TestRoutingSimulationStopsAtTheRejectingStage(t *testing.T) {
 			"channel-group", http.StatusForbidden, "channel_group_forbidden"},
 		{"model the key may not use", managementHandlers.RoutingSimulationRequest{APIKey: "rsim-other-models", Model: routingSimulationTestModel},
 			"model-gate", http.StatusForbidden, "model_not_allowed"},
+		// Nothing serves this model, so the request names something this
+		// deployment does not have: the rejection is the client's 404, not a
+		// gateway error (a 502 read as "the relay is broken").
 		{"model nothing serves", managementHandlers.RoutingSimulationRequest{APIKey: "rsim-key", Model: "rsim-unknown-model"},
-			"handler", http.StatusBadGateway, "internal_server_error"},
+			"handler", http.StatusNotFound, "model_not_found"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

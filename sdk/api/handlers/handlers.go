@@ -870,7 +870,11 @@ func (h *BaseAPIHandler) getRequestDetails(ctx context.Context, modelName string
 	}
 
 	if len(providers) == 0 {
-		return nil, "", &interfaces.ErrorMessage{StatusCode: http.StatusBadGateway, Error: fmt.Errorf("unknown provider for model %s", modelName)}
+		// No provider serves this model, so the request names something this
+		// deployment does not have. A 502 told clients the relay was broken and
+		// hid the real reason ("unknown provider for model ...") behind a
+		// gateway error; 404 is what every OpenAI-shaped client understands.
+		return nil, "", &interfaces.ErrorMessage{StatusCode: http.StatusNotFound, Error: fmt.Errorf("unknown provider for model %s", modelName)}
 	}
 
 	// Strip context-window markers while preserving round-bracket thinking

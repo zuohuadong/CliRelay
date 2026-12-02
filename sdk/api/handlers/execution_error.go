@@ -1,8 +1,6 @@
 package handlers
 
 import (
-	"context"
-	"errors"
 	"net/http"
 )
 
@@ -17,10 +15,8 @@ func executionError(err error) *StreamErrorMessage {
 	if msg := providerAccessFrozenMessage(err); msg != nil {
 		return msg
 	}
-	status := http.StatusInternalServerError
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		status = 499 // Client Closed Request
-	} else if se, ok := err.(interface{ StatusCode() int }); ok && se != nil {
+	status := statusForUnclassifiedError(err)
+	if se, ok := err.(interface{ StatusCode() int }); ok && se != nil {
 		if code := se.StatusCode(); code > 0 {
 			status = code
 		}

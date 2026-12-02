@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/routetrace"
@@ -105,6 +106,7 @@ func runExecutionWithRetry[T any](
 	busyWait = busyWait && !callerDecides
 
 	var lastErr error
+	var waitedTotal time.Duration
 	for attempt := 0; ; attempt++ {
 		resp, errExec := executeOnce(ctx, normalized, req, opts)
 		if errExec == nil {
@@ -115,6 +117,14 @@ func runExecutionWithRetry[T any](
 		if !shouldRetry {
 			break
 		}
+		// Each wait is bounded by max-retry-interval, but the chain of them is
+		// not: with a one-minute interval and six retries a pool that stays
+		// parked could hold the request for six minutes. One turn is not worth
+		// that, and the client's own retry costs it the same.
+		if waitedTotal+plan.wait > maxRequestWaitTotal {
+			break
+		}
+		waitedTotal += plan.wait
 		wait := trace.BeginWait(plan.kind, plan.wait)
 		errWait := plan.run(ctx)
 		wait.End(errWait)

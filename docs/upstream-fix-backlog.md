@@ -244,3 +244,9 @@ the overload tier, so the retry that follows actually reaches it.
 `max-retry-interval` was raised from 5s to 20s (runtime setting, database-owned)
 so the relay also waits out a throttle shorter than that instead of answering at
 once. `request-retry` stays 6.
+
+`max-retry-interval` is 60s now, which covers the one-minute capacity tier — but
+it bounds each wait, not the chain of them: six retries of a minute each would
+hold one turn for six minutes. `maxRequestWaitTotal` (150s) caps what a request
+spends waiting across all retries, so one 60s wait and a second shorter one fit,
+a third does not, and the answer after that is the retryable 503.

@@ -499,6 +499,13 @@ const transientRateLimitCooldown = time.Minute
 // recovers before a retrying client can notice it was ever empty.
 const transientUpstreamOverloadCooldown = 5 * time.Second
 
+// maxRequestWaitTotal bounds what one request may spend waiting for credentials
+// across all its retries. max-retry-interval bounds each wait, not the chain,
+// and a parked pool with a one-minute interval would otherwise hold a request
+// for as long as minutes: one turn is not worth that, and the client's own retry
+// costs it the same.
+const maxRequestWaitTotal = 150 * time.Second
+
 // soleCandidateTransientCooldown is how long the model is held back after a
 // transient failure when no other credential serves it. Just long enough not to
 // spin: the next attempt has to go to this same credential anyway.

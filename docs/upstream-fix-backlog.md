@@ -227,3 +227,20 @@ The knob that decides whether the relay waits for a parked credential instead of
 answering at once is `request-retry` / `max-retry-interval` (runtime settings,
 stored in the database, not in config.yaml). This deployment runs `6` / `5s`:
 a pool parked for longer than five seconds answers immediately.
+
+### A lone credential is not parked
+
+Follow-up to the 503 fix: with one credential serving the Codex models, every
+overload refusal parked that credential and the pool was then empty, so the
+relay answered "no credential available" for a model whose account would have
+answered a second later — the client's `Reconnecting 5/5`.
+
+A cooldown exists to route the next attempt somewhere else. When nothing else
+serves the model there is nowhere to route, and the park is a self-inflicted
+outage. `applyModelFailureLocked` now asks `soleCandidateForModel` first: a lone
+credential backs off for one second (`soleCandidateTransientCooldown`) instead of
+the overload tier, so the retry that follows actually reaches it.
+
+`max-retry-interval` was raised from 5s to 20s (runtime setting, database-owned)
+so the relay also waits out a throttle shorter than that instead of answering at
+once. `request-retry` stays 6.

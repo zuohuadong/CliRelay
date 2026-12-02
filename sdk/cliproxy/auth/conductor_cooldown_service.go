@@ -341,6 +341,16 @@ func (s cooldownService) applyModelFailureLocked(auth *Auth, result Result, now 
 			// this credential is unhealthy. Parking the model for a full minute
 			// turns a sub-second blip into an outage once every account in a small
 			// pool has been shed, so those back off briefly instead.
+			if isTransientUpstreamOverloadError(result.Error) && s.soleCandidateForModel(auth, result.Model) {
+				// The upstream is shedding load and nothing else serves this
+				// model. A cooldown has nowhere to route the next attempt, so it
+				// only turns the upstream's refusal into a local one: the client
+				// is told no credential is available for a model whose single
+				// account would have answered a second later. Back off for a
+				// beat instead, so the retry that follows reaches the account.
+				state.NextRetryAfter = now.Add(soleCandidateTransientCooldown)
+				break
+			}
 			if quotaCooldownDisabledForAuth(auth) {
 				state.NextRetryAfter = time.Time{}
 			} else if isProxyFailure(result) {
@@ -489,6 +499,11 @@ const transientRateLimitCooldown = time.Minute
 // recovers before a retrying client can notice it was ever empty.
 const transientUpstreamOverloadCooldown = 5 * time.Second
 
+// soleCandidateTransientCooldown is how long the model is held back after a
+// transient failure when no other credential serves it. Just long enough not to
+// spin: the next attempt has to go to this same credential anyway.
+const soleCandidateTransientCooldown = time.Second
+
 // maxTransientOverloadCooldown bounds a wait an overloaded fleet published for
 // itself. It is the client's retry-after, not a statement about this credential.
 const maxTransientOverloadCooldown = time.Minute
@@ -593,4 +608,37 @@ func holdCredentialModelsLocked(auth *Auth, failed *ModelState, failure *Error, 
 			state.StatusMessage = failure.Message
 		}
 	}
+}
+
+// soleCandidateForModel reports whether no credential other than auth can serve
+// model right now: disabled, unregistered and cooling credentials included.
+//
+// It decides how a transient failure is recorded. Parking exists to route the
+// next attempt somewhere else; with nowhere else to go, a park is only a
+// self-inflicted outage for a model whose own account is fine.
+//
+// The caller holds the manager lock, which is what makes iterating auths here
+// safe.
+func (s cooldownService) soleCandidateForModel(auth *Auth, model string) bool {
+	if s.manager == nil || auth == nil || strings.TrimSpace(model) == "" {
+		return false
+	}
+	registryRef := s.manager.modelRegistry
+	for id, candidate := range s.manager.auths {
+		if candidate == nil || candidate == auth || id == auth.ID {
+			continue
+		}
+		if candidate.Disabled || candidate.Status == StatusDisabled {
+			continue
+		}
+		if !candidateServesModel(registryRef, candidate, model) {
+			continue
+		}
+		blocked, reason, _ := isAuthBlockedForModel(candidate, model, time.Now())
+		if blocked && reason == blockReasonDisabled {
+			continue
+		}
+		return false
+	}
+	return true
 }

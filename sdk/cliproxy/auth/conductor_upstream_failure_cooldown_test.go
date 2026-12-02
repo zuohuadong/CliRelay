@@ -60,6 +60,11 @@ func TestMarkResultCooldownFollowsTheUpstreamsHint(t *testing.T) {
 		headers   http.Header
 		want      time.Duration
 		wantQuota bool
+		// sole marks a case that runs with one credential only. A lone
+		// credential serving the model backs off for a beat after an overload
+		// refusal (see soleCandidateTransientCooldown), because a cooldown has
+		// nowhere to route the retry.
+		sole bool
 	}{
 		// Throttling: a wait the upstream names replaces the default minute, and
 		// the model is not declared out of quota.
@@ -104,6 +109,13 @@ func TestMarkResultCooldownFollowsTheUpstreamsHint(t *testing.T) {
 			want: 5 * time.Second},
 		{name: "503 overload with a hint follows the hint", err: &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
 			headers: retryHeaders("Retry-After", "20"), want: 20 * time.Second},
+		// The only credential serving a model is not parked: the retry has to go
+		// to it anyway, so the pause is a beat, hint or no hint.
+		{name: "503 overload on the sole credential backs off a beat", err: &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
+			want: soleCandidateTransientCooldown, sole: true},
+		{name: "503 overload with a hint on the sole credential still backs off a beat",
+			err:     &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
+			headers: retryHeaders("Retry-After", "20"), want: soleCandidateTransientCooldown, sole: true},
 		{name: "503 message text is not a hint", err: &Error{HTTPStatus: 503, Message: "please try again in 20s"}, want: time.Minute},
 		{name: "500 ignores Retry-After", err: &Error{HTTPStatus: 500, Message: "boom"},
 			headers: retryHeaders("Retry-After", "300"), want: time.Minute},
@@ -119,6 +131,9 @@ func TestMarkResultCooldownFollowsTheUpstreamsHint(t *testing.T) {
 			setGlobalCoolingDisabled(t, false)
 			m := NewManager(nil, nil, nil)
 			registerAuth(t, m, channelAuth("relay", ""))
+			if !tc.sole {
+				registerAuth(t, m, channelAuth("relay-b", ""))
+			}
 			before := time.Now()
 			failWith(m, "relay", "glm-5", tc.err, tc.headers, nil)
 			assertParkedFor(t, m, "relay", "glm-5", before, tc.want)
@@ -400,6 +415,8 @@ func TestMarkResultOverloadHintIsBoundedForCapacity(t *testing.T) {
 	setGlobalCoolingDisabled(t, false)
 	m := NewManager(nil, nil, nil)
 	registerAuth(t, m, channelAuth("relay", ""))
+	// The bound is about routing to another credential, so this needs a pool.
+	registerAuth(t, m, channelAuth("relay-b", ""))
 	before := time.Now()
 	overloaded := &Error{HTTPStatus: http.StatusServiceUnavailable, Code: "server_is_overloaded",
 		Message: `{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."}}`}

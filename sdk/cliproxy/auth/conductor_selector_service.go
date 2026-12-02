@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
+	log "github.com/sirupsen/logrus"
 )
 
 type selectionScope struct {
@@ -341,6 +342,13 @@ func (s selectorService) pickLocked(
 	if opts.Alt == "alpha/search" {
 		return nil, "", &Error{Code: "alpha_search_auth_unavailable", Message: "no eligible Codex Alpha Search credential for this model and scope; use Codex OAuth or an API key with alpha-search enabled and a base-url", HTTPStatus: 503}
 	}
+	// Nothing was selectable and the diagnosis found no scope problem, which in
+	// practice means every credential that serves the model is cooling down,
+	// disabled, or at its concurrency limit. The request is answered 503 (see
+	// handlers.statusForUnclassifiedError), and the model belongs in the log so
+	// the operator can see which pool is empty instead of reading "no auth".
+	log.Warnf("auth: no selectable credential for model %s; every serving credential is cooling down, disabled or saturated",
+		scope.modelKey)
 	return nil, "", &Error{Code: "auth_not_found", Message: "no auth available"}
 }
 

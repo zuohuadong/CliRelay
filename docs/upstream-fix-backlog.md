@@ -192,3 +192,38 @@ The release lookup also has a fallback chain now
 (`codexclientver.releaseSources`): GitHub latest → npm registry latest → jsDelivr.
 A blocked or rate-limited GitHub used to pin the advertised version at the
 compiled floor for as long as it stayed blocked.
+
+## "Reconnecting 5/5" and a burst of hard 500s (2026-12-02)
+
+A Codex client looped `Reconnecting 5/5` under "We're currently experiencing high
+demand", while the relay's access log showed bursts of `500` on `POST
+/v1/responses` from two client IPs, successes interleaved (09:55–10:14, 10:04–10:14).
+
+Two error classes reached the client as 500 because nothing classified them:
+
+1. **Selection failed.** Every credential serving the model was cooling down,
+   disabled or at its concurrency limit, so the selector answered
+   `auth_not_found: no auth available` — in milliseconds, because nothing was
+   ever sent upstream. That is a busy pool, not a defect, and 500 made Codex
+   treat the attempt as fatal. It is now **503**, which the client retries.
+2. **The upstream connection broke mid-turn** — HTTP/2 `RST_STREAM`
+   (`stream error: stream ID 601; INTERNAL_ERROR; received from peer`), a
+   truncated body, a reset. That is a gateway fault: now **502**.
+
+Both are logged at warn with the error text, and the selector now names the model
+in its own warning, because the access log carries neither.
+
+`unknown provider for model X` was also a 502 with `internal_server_error`; it is
+now **404 `model_not_found`**, which is what every OpenAI-shaped client
+understands as "this deployment does not serve that model".
+
+Measured after the change: 30 selection failures in 25 minutes, all answered 503
+and all logged with the model, while 85 requests in the same window succeeded.
+The underlying cause of the empty pool is capacity, so the relay still answers
+that model unavailable — but retryably, and the operator can now see which model
+and why.
+
+The knob that decides whether the relay waits for a parked credential instead of
+answering at once is `request-retry` / `max-retry-interval` (runtime settings,
+stored in the database, not in config.yaml). This deployment runs `6` / `5s`:
+a pool parked for longer than five seconds answers immediately.

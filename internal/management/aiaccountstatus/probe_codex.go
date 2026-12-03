@@ -69,6 +69,11 @@ func probeCodex(ctx context.Context, svc *managementapitools.Service, auth *core
 			}
 		}
 	}
+	// The credits line and the provider's own usage menu are what an operator
+	// reads when a plan is exhausted. The scheduler only ever consumed
+	// has_credits/unlimited, so the numbers themselves were dropped here.
+	result.Credits = parseCodexCredits(root.Get("credits"))
+	result.MenuRows = parseCodexUsageMenu(root)
 	// The billing cycle is read at most daily (codexSubscriptionDue); a failed
 	// read never fails the quota probe.
 	if subscription, ok := readCodexSubscriptionIfDue(ctx, svc, auth, time.Now().UTC()); ok {
@@ -284,4 +289,53 @@ func codexAccountID(auth *coreauth.Auth) string {
 		return ""
 	}
 	return strings.TrimSpace(claims.CodexAuthInfo.ChatgptAccountID)
+}
+
+// parseCodexCredits reads the credits object Codex reports alongside the plan
+// windows: {balance, has_credits, unlimited}. A payload without it (or with an
+// empty object) yields nil so the stored balance keeps its last real value.
+func parseCodexCredits(credits gjson.Result) *usage.CreditBalance {
+	if !credits.Exists() || !credits.IsObject() {
+		return nil
+	}
+	out := &usage.CreditBalance{
+		HasCredits: firstJSONResult(credits, "has_credits", "hasCredits").Bool(),
+		Unlimited:  firstJSONResult(credits, "unlimited").Bool(),
+	}
+	if balance := firstJSONResult(credits, "balance"); balance.Exists() && balance.Type == gjson.Number {
+		out.Balance = balance.Float()
+		out.HasBalance = true
+	}
+	if !out.HasBalance && !out.HasCredits && !out.Unlimited {
+		return nil
+	}
+	return out
+}
+
+// parseCodexUsageMenu copies the usage menu Codex's own client draws
+// (`ambient_usage.default.menu.rows`), which is how "Weekly limit: 100% left"
+// and "Credits: 59,515 credits" reach the account card with the provider's own
+// wording. Rows without a label and value are dropped: they carry nothing.
+func parseCodexUsageMenu(root gjson.Result) []usage.MenuRow {
+	rows := firstJSONResult(root, "ambient_usage", "ambientUsage").Get("default.menu.rows")
+	if !rows.Exists() || !rows.IsArray() {
+		return nil
+	}
+	out := make([]usage.MenuRow, 0, len(rows.Array()))
+	for _, row := range rows.Array() {
+		label := strings.TrimSpace(row.Get("label").String())
+		value := strings.TrimSpace(firstJSONResult(row.Get("value"), "text").String())
+		if label == "" && value == "" {
+			continue
+		}
+		out = append(out, usage.MenuRow{
+			Label: label,
+			Value: value,
+			Hover: strings.TrimSpace(firstJSONResult(row.Get("hover"), "text").String()),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

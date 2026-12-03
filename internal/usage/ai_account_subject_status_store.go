@@ -31,6 +31,12 @@ type AIAccountSubjectStatusRecord struct {
 	Quotas                 []QuotaWindowDTO
 	ResetCreditCount       *int64
 	ResetCreditExpirations []string
+	// Credits is the account's remaining credit balance as the provider reports
+	// it on the usage payload. Nil means the provider did not report one.
+	Credits *CreditBalance
+	// MenuRows is the provider's own usage menu, so the card can name the same
+	// numbers the provider's client shows.
+	MenuRows []MenuRow
 	// UpstreamCheckedAt is the last probe *attempt* and moves even when the probe
 	// failed. QuotaObservedAt is the last time the quota payload itself was
 	// confirmed by the upstream. Keeping them apart is what lets the UI tell
@@ -254,17 +260,25 @@ func UpsertAIAccountSubjectStatus(record AIAccountSubjectStatusRecord) error {
 	if err != nil {
 		return err
 	}
+	creditsJSON, err := EncodeCredits(record.Credits)
+	if err != nil {
+		return err
+	}
+	menuRowsJSON, err := EncodeMenuRows(record.MenuRows)
+	if err != nil {
+		return err
+	}
 	args := []any{record.AuthSubjectID, record.Provider, record.LastProbeState, record.HealthStatus, record.PlanType}
 	args = append(args, record.Subscription.args()...)
 	args = append(args, record.RestrictionSummary, record.ErrorCode, record.ErrorSummary, string(quotaJSON), record.ResetCreditCount,
-		string(expJSON), nullableTimeValue(record.UpstreamCheckedAt), nullableTimeValue(record.QuotaObservedAt),
+		string(expJSON), nullableStringValue(creditsJSON), nullableStringValue(menuRowsJSON), nullableTimeValue(record.UpstreamCheckedAt), nullableTimeValue(record.QuotaObservedAt),
 		record.Version, record.UpdatedAt.UTC().Format(time.RFC3339Nano))
 	_, err = db.Exec(`
 		INSERT INTO ai_account_subject_status (
 			auth_subject_id, provider, last_probe_state, health_status, plan_type,
 			`+subscriptionColumnList+`,
 			restriction_summary, error_code, error_summary, quota_json,
-			reset_credit_count, reset_credit_expirations, upstream_checked_at,
+			reset_credit_count, reset_credit_expirations, credits_json, menu_rows_json, upstream_checked_at,
 			quota_observed_at, version, updated_at
 		) VALUES (`+strings.TrimSuffix(strings.Repeat("?, ", len(args)), ", ")+`)
 		ON CONFLICT(auth_subject_id) DO UPDATE SET
@@ -279,6 +293,9 @@ func UpsertAIAccountSubjectStatus(record AIAccountSubjectStatusRecord) error {
 			quota_json = excluded.quota_json,
 			reset_credit_count = excluded.reset_credit_count,
 			reset_credit_expirations = excluded.reset_credit_expirations,
+			credits_json = COALESCE(excluded.credits_json, ai_account_subject_status.credits_json),
+			menu_rows_json = CASE WHEN excluded.menu_rows_json = '[]'
+				THEN ai_account_subject_status.menu_rows_json ELSE excluded.menu_rows_json END,
 			upstream_checked_at = excluded.upstream_checked_at,
 			quota_observed_at = excluded.quota_observed_at,
 			version = CASE WHEN excluded.version > ai_account_subject_status.version
@@ -354,7 +371,7 @@ func ListAIAccountSubjectStatus(subjectIDs []string) ([]AIAccountSubjectStatusRe
 		SELECT auth_subject_id, provider, last_probe_state, health_status, plan_type,
 			`+subscriptionColumnList+`,
 			restriction_summary, error_code, error_summary, quota_json,
-			reset_credit_count, reset_credit_expirations, upstream_checked_at,
+			reset_credit_count, reset_credit_expirations, credits_json, menu_rows_json, upstream_checked_at,
 			quota_observed_at, version, updated_at
 		FROM ai_account_subject_status
 		WHERE auth_subject_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)
@@ -370,14 +387,17 @@ func ListAIAccountSubjectStatus(subjectIDs []string) ([]AIAccountSubjectStatusRe
 		var checked, observed, updated sql.NullString
 		var reset sql.NullInt64
 		var quotaJSON, expJSON string
+		var creditsRaw, menuRowsRaw sql.NullString
 		targets := []any{&row.AuthSubjectID, &row.Provider, &row.LastProbeState, &row.HealthStatus, &row.PlanType}
 		targets = append(targets, subscription.targets()...)
 		targets = append(targets, &row.RestrictionSummary, &row.ErrorCode, &row.ErrorSummary,
-			&quotaJSON, &reset, &expJSON, &checked, &observed, &row.Version, &updated)
+			&quotaJSON, &reset, &expJSON, &creditsRaw, &menuRowsRaw, &checked, &observed, &row.Version, &updated)
 		if err := rows.Scan(targets...); err != nil {
 			return nil, err
 		}
 		row.Subscription = subscription.value()
+		row.Credits = DecodeCredits(creditsRaw.String)
+		row.MenuRows = DecodeMenuRows(menuRowsRaw.String)
 		row.UpstreamCheckedAt = parseNullableTime(checked)
 		rowObserved := parseNullableTime(observed)
 		row.Quotas = applyQuotaObservedFallback(decodeQuotaWindows(quotaJSON), rowObserved)

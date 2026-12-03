@@ -20,6 +20,11 @@ SET quota_observed_at = COALESCE(
 WHERE s.quota_observed_at IS NULL AND s.quota_json <> '[]';
 `
 
+const aiAccountCreditsSQL = `
+ALTER TABLE ai_account_subject_status ADD COLUMN IF NOT EXISTS credits_json TEXT;
+ALTER TABLE ai_account_subject_status ADD COLUMN IF NOT EXISTS menu_rows_json TEXT NOT NULL DEFAULT '[]';
+`
+
 // aiAccountSubscriptionCycleSQL adds the billing-cycle details a live read of
 // the provider returns (Codex accounts/check entitlement), and drops the token
 // snapshots that are past their end.

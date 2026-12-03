@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS ai_account_subject_status (
   quota_json TEXT NOT NULL DEFAULT '[]',
   reset_credit_count INTEGER,
   reset_credit_expirations TEXT NOT NULL DEFAULT '[]',
+  credits_json TEXT,
+  menu_rows_json TEXT NOT NULL DEFAULT '[]',
   upstream_checked_at DATETIME,
   quota_observed_at DATETIME,
   version INTEGER NOT NULL DEFAULT 1,
@@ -426,6 +428,15 @@ func nullableTimeValue(value *time.Time) any {
 		return nil
 	}
 	return value.UTC().Format(time.RFC3339Nano)
+}
+
+// nullableStringValue stores an empty rendering as NULL so "the provider said
+// nothing" stays distinguishable from "the provider reported an empty value".
+func nullableStringValue(value string) any {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return value
 }
 
 // BackfillAIAccountSharedSubject merges only existing small projections. It

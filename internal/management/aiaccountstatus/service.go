@@ -579,6 +579,7 @@ func (s *Service) refreshOne(jobID, tenantID string, auth *coreauth.Auth, subjec
 		HealthStatus: healthStatus, PlanType: strings.TrimSpace(probe.PlanType), Subscription: probe.Subscription,
 		RestrictionSummary: record.RestrictionSummary, Quotas: probe.Quotas,
 		ResetCreditCount: probe.ResetCreditCount, ResetCreditExpirations: probe.ResetCreditExpirations,
+		Credits: probe.Credits, MenuRows: probe.MenuRows,
 		UpstreamCheckedAt: &checked, UpdatedAt: checked,
 	}); err != nil {
 		_ = usage.UpdateAIAccountRefreshFailure(tenantID, subjectID, auth.Index, auth.Provider, string(auth.Status), "persist_failed", err.Error(), checked)

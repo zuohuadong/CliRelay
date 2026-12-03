@@ -124,6 +124,10 @@ func applySQLiteSharedSubjectAdditiveColumns(db *sql.DB) {
 		`ALTER TABLE ai_account_subject_status ADD COLUMN subscription_period TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE ai_account_subject_status ADD COLUMN subscription_state TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE ai_account_subject_status ADD COLUMN subscription_checked_at DATETIME`,
+		// Credit balance and the provider's own usage menu, added for the AI-account
+		// card. See ai_account_credits.go.
+		`ALTER TABLE ai_account_subject_status ADD COLUMN credits_json TEXT`,
+		`ALTER TABLE ai_account_subject_status ADD COLUMN menu_rows_json TEXT NOT NULL DEFAULT '[]'`,
 	} {
 		_, _ = db.Exec(ddl)
 	}

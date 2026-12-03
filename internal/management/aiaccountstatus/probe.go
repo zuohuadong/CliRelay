@@ -27,9 +27,14 @@ type ProbeResult struct {
 	Quotas                 []usage.QuotaWindowDTO
 	ResetCreditCount       *int64
 	ResetCreditExpirations []string
-	Health                 string
-	Unsupported            bool
-	UnsupportedReason      string
+	// Credits is the remaining credit balance the provider reports, if any.
+	Credits *usage.CreditBalance
+	// MenuRows is the provider's own usage menu (labels and values), so the
+	// account card can name the same numbers its client shows.
+	MenuRows          []usage.MenuRow
+	Health            string
+	Unsupported       bool
+	UnsupportedReason string
 }
 
 func probeAuth(ctx context.Context, svc *managementapitools.Service, cfg *config.Config, auth *coreauth.Auth) (ProbeResult, error) {

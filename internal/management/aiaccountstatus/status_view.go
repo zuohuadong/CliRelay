@@ -16,6 +16,7 @@ func statusViewFromSharedRecord(row usage.AIAccountSubjectStatusRecord, auth *co
 		PlanType: row.PlanType, RestrictionSummary: row.RestrictionSummary, ErrorSummary: row.ErrorSummary,
 		ErrorCode: row.ErrorCode, Quotas: quotaWindowViews(row.Quotas), ResetCreditCount: row.ResetCreditCount,
 		ResetCreditExpirations: row.ResetCreditExpirations, Usage: summary,
+		Credits: row.Credits, MenuRows: row.MenuRows,
 		AIAccountSubscription: subscription, UpstreamCheckedAt: row.UpstreamCheckedAt,
 		QuotaObservedAt: row.QuotaObservedAt,
 		ExpiresAt:       subscription.ExpiresAt, Version: row.Version, UpdatedAt: timePointer(row.UpdatedAt),

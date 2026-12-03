@@ -54,25 +54,29 @@ type JobSnapshot struct {
 }
 
 type AccountStatusView struct {
-	AuthSubjectID             string                        `json:"auth_subject_id"`
-	AuthIndex                 string                        `json:"auth_index"`
-	Provider                  string                        `json:"provider"`
-	StatusScope               string                        `json:"status_scope"`
-	SubjectScope              string                        `json:"subject_scope"`
-	ShareEligible             bool                          `json:"share_eligible"`
-	SubjectSeedKind           string                        `json:"subject_seed_kind"`
-	CurrentTenantBindingCount int                           `json:"current_tenant_binding_count"`
-	RefreshState              string                        `json:"refresh_state"`
-	HealthStatus              string                        `json:"health_status"`
-	PlanType                  string                        `json:"plan_type,omitempty"`
-	RestrictionSummary        string                        `json:"restriction_summary,omitempty"`
-	ErrorSummary              string                        `json:"error_summary,omitempty"`
-	ErrorCode                 string                        `json:"error_code,omitempty"`
-	ErrorMessage              string                        `json:"error_message,omitempty"`
-	Quotas                    []QuotaWindowView             `json:"quotas"`
-	ResetCreditCount          *int64                        `json:"reset_credit_count,omitempty"`
-	ResetCreditExpirations    []string                      `json:"reset_credit_expirations,omitempty"`
-	Usage                     usage.AuthSubjectUsageSummary `json:"usage"`
+	AuthSubjectID             string            `json:"auth_subject_id"`
+	AuthIndex                 string            `json:"auth_index"`
+	Provider                  string            `json:"provider"`
+	StatusScope               string            `json:"status_scope"`
+	SubjectScope              string            `json:"subject_scope"`
+	ShareEligible             bool              `json:"share_eligible"`
+	SubjectSeedKind           string            `json:"subject_seed_kind"`
+	CurrentTenantBindingCount int               `json:"current_tenant_binding_count"`
+	RefreshState              string            `json:"refresh_state"`
+	HealthStatus              string            `json:"health_status"`
+	PlanType                  string            `json:"plan_type,omitempty"`
+	RestrictionSummary        string            `json:"restriction_summary,omitempty"`
+	ErrorSummary              string            `json:"error_summary,omitempty"`
+	ErrorCode                 string            `json:"error_code,omitempty"`
+	ErrorMessage              string            `json:"error_message,omitempty"`
+	Quotas                    []QuotaWindowView `json:"quotas"`
+	ResetCreditCount          *int64            `json:"reset_credit_count,omitempty"`
+	ResetCreditExpirations    []string          `json:"reset_credit_expirations,omitempty"`
+	// Credits and MenuRows come straight from the provider's usage payload;
+	// the panel renders them as the Credits line of an account card.
+	Credits  *usage.CreditBalance          `json:"credits,omitempty"`
+	MenuRows []usage.MenuRow               `json:"menu_rows,omitempty"`
+	Usage    usage.AuthSubjectUsageSummary `json:"usage"`
 	// The subscription_* fields, flattened into this object. Token snapshots
 	// past their end are left out (see AIAccountSubscription.Presentable).
 	usage.AIAccountSubscription

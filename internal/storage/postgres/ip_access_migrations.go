@@ -90,6 +90,9 @@ func laterRuntimeMigrations() []Migration {
 		// Provider key entries join the shareable resource kinds. See
 		// shared_resource_migrations.go.
 		{Version: "202612030001_platform_resource_grants_provider", SQL: platformResourceGrantsProviderSQL},
+		// Credit balance and the provider's own usage menu for the AI-account card.
+		// See aiAccountCreditsSQL.
+		{Version: "202612040001_ai_account_credits", SQL: aiAccountCreditsSQL},
 	}
 }
 

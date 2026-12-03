@@ -179,8 +179,14 @@ func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, cl
 		// model the account cannot actually call. Advertising it makes every
 		// client picker offer a 400 waiting to happen. Opt-in: the historical
 		// behaviour returns the registry as it is.
+		// Only a client asking with an API key gets the filtered list. Management
+		// and catalog queries (the panel's model plaza, the pi picker) must keep
+		// seeing the whole registry: an operator has to be able to inspect and
+		// enable a model the current account cannot call yet.
 		if s.cfg != nil && s.cfg.ModelListing.FilterUnavailable {
-			resp.Data = filterModelsNotInAccountCatalog(tenantID, resp.Data)
+			if _, usedAPIKey := c.Get("accessMetadata"); usedAPIKey {
+				resp.Data = filterModelsNotInAccountCatalog(tenantID, resp.Data)
+			}
 		}
 
 		// Models switched off in the catalog leave the listing for every caller,

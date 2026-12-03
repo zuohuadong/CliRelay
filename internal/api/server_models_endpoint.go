@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	internalserviceapp "github.com/router-for-me/CLIProxyAPI/v6/internal/app/service"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/modelcatalog"
 	modelconfigsettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/modelconfig"
@@ -171,6 +172,15 @@ func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, cl
 		}
 		if needsScopeFilter && routeCtx != nil && routeCtx.CcSwitch != nil {
 			resp.Data = filterModelsForCcSwitchRoute(resp.Data, routeCtx)
+		}
+
+		// A discovery-driven provider (Codex) registers its account's live model
+		// list; anything else the static catalog claims for that provider is a
+		// model the account cannot actually call. Advertising it makes every
+		// client picker offer a 400 waiting to happen. Opt-in: the historical
+		// behaviour returns the registry as it is.
+		if s.cfg != nil && s.cfg.ModelListing.FilterUnavailable {
+			resp.Data = filterModelsNotInAccountCatalog(tenantID, resp.Data)
 		}
 
 		// Models switched off in the catalog leave the listing for every caller,
@@ -505,4 +515,63 @@ func queryFlagEnabled(c *gin.Context, primary, fallback string) bool {
 	default:
 		return false
 	}
+}
+
+// filterModelsNotInAccountCatalog removes models that a discovery-driven
+// provider advertises statically but whose live upstream list does not contain.
+//
+// Codex answers model_not_in_accessible_catalog for a model its ChatGPT plan
+// cannot use, yet the compiled-in catalog still registers ids such as
+// gpt-5.1-codex. The account's own list (modeldiscovery) is the only evidence
+// of what it may call, so where such a list exists it wins.
+//
+// Fails open in both directions: a provider with no stored list keeps its
+// models, and ids registered by other providers are never touched.
+func filterModelsNotInAccountCatalog(tenantID string, models []map[string]interface{}) []map[string]interface{} {
+	reg := registry.GetGlobalRegistry()
+	providers := internalserviceapp.ProviderDiscoveryRoutingProviders()
+	if reg == nil || len(models) == 0 || len(providers) == 0 {
+		return models
+	}
+	blocked := make(map[string]struct{})
+	for _, provider := range providers {
+		snapshot := internalserviceapp.ProviderDiscoverySnapshot(tenantID, provider)
+		if len(snapshot) == 0 {
+			continue
+		}
+		allowed := make(map[string]struct{}, len(snapshot))
+		for _, info := range snapshot {
+			if info == nil {
+				continue
+			}
+			allowed[strings.ToLower(strings.TrimSpace(info.ID))] = struct{}{}
+		}
+		if len(allowed) == 0 {
+			continue
+		}
+		for _, info := range reg.GetAvailableModelsByProvider(provider) {
+			if info == nil {
+				continue
+			}
+			id := strings.ToLower(strings.TrimSpace(info.ID))
+			if id == "" {
+				continue
+			}
+			if _, ok := allowed[id]; !ok {
+				blocked[id] = struct{}{}
+			}
+		}
+	}
+	if len(blocked) == 0 {
+		return models
+	}
+	kept := make([]map[string]interface{}, 0, len(models))
+	for _, model := range models {
+		id, _ := model["id"].(string)
+		if _, drop := blocked[strings.ToLower(strings.TrimSpace(id))]; drop {
+			continue
+		}
+		kept = append(kept, model)
+	}
+	return kept
 }

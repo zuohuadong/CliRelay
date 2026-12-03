@@ -6,6 +6,16 @@ import (
 )
 
 // PostgresConfig holds the runtime primary database connection settings.
+// ModelListingConfig controls what GET /v1/models advertises.
+type ModelListingConfig struct {
+	// FilterUnavailable drops models that a discovery-driven provider (Codex)
+	// registers statically but whose account's live upstream list does not
+	// contain. Those ids always fail with model_not_in_accessible_catalog, so
+	// offering them only produces 400s in client pickers. Default false keeps
+	// the historical behaviour of returning the registry as it is.
+	FilterUnavailable bool `yaml:"filter-unavailable,omitempty" json:"filter-unavailable,omitempty"`
+}
+
 type PostgresConfig struct {
 	DSN          string `yaml:"dsn" json:"-"`
 	MaxOpenConns int    `yaml:"max-open-conns,omitempty" json:"max-open-conns,omitempty"`

@@ -15,8 +15,9 @@ import "strings"
 // accountWideWindowKeys limit every model request of an account.
 var accountWideWindowKeys = map[string]bool{
 	// Codex and Kimi coding plans.
-	"code_5h":   true,
-	"code_week": true,
+	"code_5h":    true,
+	"code_week":  true,
+	"code_month": true,
 	// Claude subscriptions.
 	"five_hour": true,
 	"seven_day": true,

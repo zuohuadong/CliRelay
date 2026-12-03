@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"github.com/google/uuid"
+
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 )
@@ -17,7 +19,13 @@ func opencodeGoAuthWithSessionHeader(ctx context.Context, auth *cliproxyauth.Aut
 			session = strings.TrimSpace(ginCtx.Request.Header.Get("X-Opencode-Session"))
 		}
 	}
-	if auth == nil || session == "" {
+	if session == "" {
+		// The upstream rejects a request without a conversation id, and OpenAI-
+		// compatible clients do not send one. Synthesize a per-execution id so the
+		// request is routed instead of failing with a 400.
+		session = "clirelay-" + uuid.NewString()
+	}
+	if auth == nil {
 		return auth
 	}
 	// Credentials are shared across concurrent requests; request headers belong

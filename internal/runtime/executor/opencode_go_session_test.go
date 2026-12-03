@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -73,5 +74,40 @@ func TestOpenCodeGoForwardsConversationSessionPerRequest(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// OpenAI-compatible clients do not send X-Opencode-Session, and the upstream
+// answers 400 when it is missing. The relay must still route the request.
+func TestOpenCodeGoSynthesizesSessionWhenClientSendsNone(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("X-Opencode-Session")
+		if got == "" {
+			http.Error(w, "missing x-opencode-session", 400)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	defer srv.Close()
+	old := opencodeGoBaseURL
+	opencodeGoBaseURL = srv.URL
+	defer func() { opencodeGoBaseURL = old }()
+
+	credential := &auth.Auth{ID: "synthesize-session", Attributes: map[string]string{"api_key": "test"}}
+	payload := []byte(`{"model":"glm-5.3","messages":[{"role":"user","content":"test"}]}`)
+	req := httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	ginCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ginCtx.Request = req
+	ctx := context.WithValue(context.Background(), util.ContextKeyGin, ginCtx)
+	executor := NewOpenCodeGoExecutor(&config.Config{})
+	if _, err := executor.Execute(ctx, credential, ex.Request{Model: "glm-5.3", Payload: payload}, ex.Options{SourceFormat: tr.FormatOpenAI}); err != nil {
+		t.Fatalf("execute without a client session: %v", err)
+	}
+	if !strings.HasPrefix(got, "clirelay-") {
+		t.Fatalf("session = %q, want a synthesized clirelay-* id", got)
+	}
+	if _, ok := credential.Attributes["header:X-Opencode-Session"]; ok {
+		t.Fatal("synthesized session leaked into the shared credential")
 	}
 }

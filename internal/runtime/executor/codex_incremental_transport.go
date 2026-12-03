@@ -267,7 +267,7 @@ func classifyCodexIncrementalError(payload []byte) string {
 	case code == "websocket_connection_limit_reached",
 		strings.Contains(message, "connection limit") && strings.Contains(message, "websocket"):
 		return "connection_limit_reached"
-	case bytes.Contains(payload, codexInvalidCiphertextCode):
+	case isCodexCiphertextRefusal(payload):
 		return "invalid_encrypted_content"
 	}
 	return ""

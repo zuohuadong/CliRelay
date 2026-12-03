@@ -11,6 +11,39 @@ import (
 // the error body so any envelope the backend wraps it in is recognised.
 var codexInvalidCiphertextCode = []byte("invalid_encrypted_content")
 
+// codexCiphertextRefusalPieces are the message fragments the same refusal
+// carries when the backend omits the code entirely, which it does for some
+// replies ("The encrypted content could not be verified. Reason: Encrypted
+// content could not be decrypted or parsed."). Any of them, together with
+// "encrypted content", is the refusal; matching the code alone left those
+// answers failing a turn that a retry would have saved.
+var codexCiphertextRefusalPieces = [][]byte{
+	[]byte("could not be decrypted"),
+	[]byte("could not be verified"),
+	[]byte("decrypted or parsed"),
+}
+
+// isCodexCiphertextRefusal reports whether an upstream error body is the
+// refusal to read replayed reasoning ciphertext.
+func isCodexCiphertextRefusal(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	if bytes.Contains(body, codexInvalidCiphertextCode) {
+		return true
+	}
+	lower := bytes.ToLower(body)
+	if !bytes.Contains(lower, []byte("encrypted content")) {
+		return false
+	}
+	for _, piece := range codexCiphertextRefusalPieces {
+		if bytes.Contains(lower, piece) {
+			return true
+		}
+	}
+	return false
+}
+
 // codexErrorPeekBytes bounds how much of a 400 body is read to look for the code.
 // The code sits at the start of the error object.
 const codexErrorPeekBytes = 64 << 10
@@ -59,7 +92,7 @@ func (e *CodexExecutor) sendCodexResponses(execCtx *ExecutionContext, recorder U
 	}
 
 	peek, err := peekCodexErrorBody(resp)
-	if err != nil || !bytes.Contains(peek, codexInvalidCiphertextCode) {
+	if err != nil || !isCodexCiphertextRefusal(peek) {
 		if err == nil {
 			// A 400 that names no error code explains nothing, so the shape of what
 			// was sent is the only evidence there will be of why it was refused.

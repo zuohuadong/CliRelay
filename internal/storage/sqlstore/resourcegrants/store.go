@@ -1,6 +1,6 @@
 // Package resourcegrants stores which tenants may use a resource that the
-// system tenant owns: a proxy of its proxy pool, or one of its AI account
-// credentials.
+// system tenant owns: a proxy of its proxy pool, one of its AI account
+// credentials, or one of its provider key entries.
 //
 // Sharing is a grant, never a copy. A shared credential stays one row with one
 // refresh token: copies held by two tenants refresh independently, and OpenAI
@@ -27,8 +27,9 @@ import (
 
 // Resource kinds. The values are stored, so they must never be renamed.
 const (
-	KindProxy = "proxy"
-	KindAuth  = "auth"
+	KindProxy    = "proxy"
+	KindAuth     = "auth"
+	KindProvider = "provider"
 )
 
 // AllTenants grants a resource to every tenant, including tenants created
@@ -75,7 +76,7 @@ func (s Store) Available() bool {
 
 // ValidKind reports whether kind names a shareable resource.
 func ValidKind(kind string) bool {
-	return kind == KindProxy || kind == KindAuth
+	return kind == KindProxy || kind == KindAuth || kind == KindProvider
 }
 
 // NormalizeTenants trims, deduplicates and sorts grantee tenant IDs. AllTenants

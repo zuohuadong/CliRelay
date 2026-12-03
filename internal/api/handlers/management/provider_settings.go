@@ -12,6 +12,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	providersettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/providers"
 	settingsstore "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -81,12 +82,15 @@ func (h *ProviderKeysHandler) persistProviderSettings(c *gin.Context) bool {
 	}
 	var mutated func(*config.Config)
 	var live *config.Config
+	refreshedShared := false
 	if tenantID == identity.SystemTenantID {
 		h.mu.Lock()
 		live = h.cfg
 		settingsstore.AdoptKeys(live, cfg, keys...)
 		mutated = h.onConfigMutated
 		h.mu.Unlock()
+		// A grant must not outlive the entry it shares.
+		refreshedShared = h.dropRemovedProviderGrants(c, cfg)
 	} else if h.authManager != nil {
 		serviceapp.SyncConfigDerivedAuthsForTenant(h.cfg, h.authManager, tenantID)
 	}
@@ -96,6 +100,11 @@ func (h *ProviderKeysHandler) persistProviderSettings(c *gin.Context) bool {
 	c.JSON(http.StatusOK, payload)
 	if mutated != nil {
 		mutated(live)
+	}
+	if tenantID == identity.SystemTenantID && !refreshedShared && usage.HasSharedProviders() {
+		// The tenants granted these entries rebuild their runtime config from
+		// the system configuration; the save above changed it.
+		h.refreshSharedProviders()
 	}
 	return true
 }

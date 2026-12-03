@@ -148,6 +148,8 @@ func TestProviderManagementRoutesUseProviderPermissions(t *testing.T) {
 	for _, path := range []string{
 		"/v0/management/gemini-api-key",
 		"/v0/management/openai-compatibility",
+		"/v0/management/providers/shared",
+		"/v0/management/providers/codex/8a9b0c1d-2e3f-4a5b-8c6d-7e8f9a0b1c2d/sharing",
 	} {
 		if got := permissionForManagementRequest("GET", path); got != "providers.read" {
 			t.Errorf("GET %s permission = %q, want providers.read", path, got)

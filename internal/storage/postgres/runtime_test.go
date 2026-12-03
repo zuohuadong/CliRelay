@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 56 {
-		t.Fatalf("RuntimeMigrations len = %d, want 56", len(migrations))
+	if len(migrations) != 57 {
+		t.Fatalf("RuntimeMigrations len = %d, want 57", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -224,6 +224,15 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 				t.Fatalf("portal billing migration missing %q", table)
 			}
 		}
+	}
+	// The resource_kind CHECK is swapped by name so provider key entries can be
+	// shared; it must not recreate the table, which would drop existing grants.
+	if got := migrations[56]; got.Version != "202612030001_platform_resource_grants_provider" ||
+		!strings.Contains(got.SQL, "DROP CONSTRAINT IF EXISTS platform_resource_grants_resource_kind_check") ||
+		!strings.Contains(got.SQL, "CHECK (resource_kind IN ('proxy', 'auth', 'provider'))") {
+		t.Fatalf("resource grants provider migration = %q: %q", got.Version, got.SQL)
+	} else if strings.Contains(got.SQL, "CREATE TABLE") || strings.Contains(got.SQL, "DROP TABLE") {
+		t.Fatalf("resource grants provider migration must only swap the CHECK: %q", got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

@@ -91,3 +91,27 @@ func RefreshSharedProxyPools(base *config.Config, manager *coreauth.Manager) {
 		rememberTenantProxyPool(tenant.ID, tenantCfg.ProxyPool)
 	}
 }
+
+// RefreshSharedProviders re-syncs the config-derived credentials of every
+// tenant after the system tenant's provider entries changed or the grants on
+// them did. Each tenant's runtime config is rebuilt with the entries it is
+// granted, the credentials it no longer holds are disabled in place, and an
+// executor a newly granted provider needs is registered. Existing executors
+// stay, so a tenant's open Codex websocket sessions survive the refresh.
+// The system tenant reads the live config and needs nothing here.
+func RefreshSharedProviders(base *config.Config, manager *coreauth.Manager) {
+	if base == nil || manager == nil || identity.Default() == nil {
+		return
+	}
+	tenants, err := identity.Default().ListTenants(context.Background())
+	if err != nil {
+		log.WithError(err).Warn("shared resources: list tenants to refresh providers")
+		return
+	}
+	for _, tenant := range tenants {
+		if tenant.ID == "" || tenant.ID == identity.SystemTenantID {
+			continue
+		}
+		SyncConfigDerivedAuthsForTenantInPlace(base, manager, tenant.ID)
+	}
+}

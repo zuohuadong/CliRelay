@@ -134,6 +134,14 @@ func ApplyStoredRuntimeSettingsForTenant(tenantID string, cfg *config.Config) bo
 // BuildTenantRuntimeConfig returns an isolated runtime snapshot for one tenant.
 // Tenant-scoped settings must start empty so missing rows never inherit system credentials.
 func BuildTenantRuntimeConfig(base *config.Config, tenantID string) config.Config {
+	return buildTenantRuntimeConfig(base, tenantID, true)
+}
+
+// buildTenantRuntimeConfig is BuildTenantRuntimeConfig with control over
+// whether the provider entries the platform shared with the tenant are merged
+// in. A runtime snapshot includes them; a copy a management edit is computed
+// on excludes them, so a save never persists a shared key as tenant-owned.
+func buildTenantRuntimeConfig(base *config.Config, tenantID string, includeSharedProviders bool) config.Config {
 	var tenantCfg config.Config
 	if base != nil {
 		tenantCfg = *base
@@ -176,6 +184,11 @@ func BuildTenantRuntimeConfig(base *config.Config, tenantID string) config.Confi
 	// account can pick one by ID; the tenant's own entry with the same ID wins.
 	tenantCfg.ProxyPool = config.MergeSharedProxyPool(ListProxyPoolForTenant(tenantID), SharedProxyPoolForTenant(tenantID))
 	ApplyStoredRuntimeSettingsForTenant(tenantID, &tenantCfg)
+	if includeSharedProviders {
+		// Likewise for provider keys the platform shares: appended after the
+		// tenant's own rows, which keeps their entry authoritative by ID.
+		MergeSharedProviders(&tenantCfg, base, tenantID)
+	}
 	tenantCfg.SanitizeIdentityFingerprint()
 	sqlsettings.Rebaseline(&tenantCfg)
 	return tenantCfg

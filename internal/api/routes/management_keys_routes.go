@@ -80,6 +80,9 @@ func registerManagementProviderRoutes(group *gin.RouterGroup, h *managementhandl
 	group.PATCH("/vertex-api-key", keys.PatchVertexCompatKey)
 	group.DELETE("/vertex-api-key", keys.DeleteVertexCompatKey)
 
+	group.GET("/providers/shared", keys.GetSharedProviders)
+	group.PUT("/providers/:kind/:id/sharing", keys.PutProviderSharing)
+
 	group.GET("/oauth-excluded-models", keys.GetOAuthExcludedModels)
 	group.PUT("/oauth-excluded-models", keys.PutOAuthExcludedModels)
 	group.PATCH("/oauth-excluded-models", keys.PatchOAuthExcludedModels)

@@ -327,6 +327,13 @@ func permissionForManagementRequest(method, path string) string {
 		return "tenant_settings.read"
 	case strings.HasSuffix(relative, "/usage") && strings.Contains(relative, "api-key"):
 		return "providers.test"
+	// Sharing of the system tenant's provider entries; listed before the
+	// substring matches below so a provider ID cannot fall into them.
+	case relative == "/providers/shared", strings.HasPrefix(relative, "/providers/"):
+		if write {
+			return "providers.write"
+		}
+		return "providers.read"
 	case strings.Contains(relative, "api-key"), strings.HasPrefix(relative, "/openai-compatibility"):
 		if write {
 			return "providers.write"

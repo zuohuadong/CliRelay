@@ -87,6 +87,9 @@ func laterRuntimeMigrations() []Migration {
 		// Tenant-scoped portal billing settings, plans, key/account bindings,
 		// subscription expiration entitlements, and order ledger. See billing_migrations.go.
 		{Version: "202611220001_portal_billing", SQL: billingTablesSQL},
+		// Provider key entries join the shareable resource kinds. See
+		// shared_resource_migrations.go.
+		{Version: "202612030001_platform_resource_grants_provider", SQL: platformResourceGrantsProviderSQL},
 	}
 }
 

@@ -1,8 +1,10 @@
 package postgres
 
 // platformResourceGrantsSQL records which tenants may use a resource the
-// system tenant owns: a proxy of its proxy pool or one of its AI account
-// credentials. See internal/storage/sqlstore/resourcegrants for the model.
+// system tenant owns: a proxy of its proxy pool, one of its AI account
+// credentials, or one of its provider key entries (the kind was widened by
+// platformResourceGrantsProviderSQL below). See
+// internal/storage/sqlstore/resourcegrants for the model.
 //
 // tenant_id is a tenant UUID or '*' for every tenant, so it carries no foreign
 // key. Tenants are only ever soft-deleted (status = disabled), and a disabled
@@ -23,6 +25,16 @@ CREATE TABLE IF NOT EXISTS platform_resource_grants (
 );
 CREATE INDEX IF NOT EXISTS idx_platform_resource_grants_tenant
   ON platform_resource_grants (tenant_id, resource_kind);
+`
+
+// platformResourceGrantsProviderSQL widens the resource_kind CHECK of
+// platform_resource_grants to admit provider key entries. The inline CHECK of
+// the CREATE TABLE above received PostgreSQL's default name, so the
+// constraint is swapped by that name rather than through a table rewrite.
+const platformResourceGrantsProviderSQL = `
+ALTER TABLE platform_resource_grants DROP CONSTRAINT IF EXISTS platform_resource_grants_resource_kind_check;
+ALTER TABLE platform_resource_grants ADD CONSTRAINT platform_resource_grants_resource_kind_check
+  CHECK (resource_kind IN ('proxy', 'auth', 'provider'));
 `
 
 // ccSwitchCodexContextWindowSQL stores the context window a Codex import

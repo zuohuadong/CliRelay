@@ -16,10 +16,14 @@ import (
 // this copy instead of the live config, so a request always starts from the
 // stored values even when this node has not yet heard of another node's
 // change, and the live config is only touched once the write succeeded.
+//
+// A tenant's copy holds only the rows it owns: the provider entries the
+// platform shares with it are runtime-only and must never be saved back as
+// the tenant's own.
 func FreshRuntimeConfig(base *config.Config, tenantID string) *config.Config {
 	tenantID = normalizeTenantID(tenantID)
 	if tenantID != systemTenantID {
-		built := BuildTenantRuntimeConfig(base, tenantID)
+		built := buildTenantRuntimeConfig(base, tenantID, false)
 		return &built
 	}
 	var fresh config.Config

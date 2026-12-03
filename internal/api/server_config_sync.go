@@ -238,7 +238,9 @@ func (s *Server) reloadProxyPool(_ context.Context, events []cluster.ConfigEvent
 
 // reloadResourceGrants applies a change to what the system tenant shares:
 // credential grants take effect on the next selection, proxy grants through
-// a rebind of the tenants whose effective pool changed.
+// a rebind of the tenants whose effective pool changed, provider grants
+// through a re-sync of the tenants' config-derived credentials. The provider
+// refresh runs even when the last grant was revoked: that is the change.
 func (s *Server) reloadResourceGrants(_ context.Context, _ []cluster.ConfigEvent) error {
 	manager := s.coreManager()
 	if manager == nil {
@@ -247,6 +249,7 @@ func (s *Server) reloadResourceGrants(_ context.Context, _ []cluster.ConfigEvent
 	internalserviceapp.LoadSharedAuthGrants(manager)
 	if base := s.liveConfig(nil); base != nil {
 		internalserviceapp.RefreshSharedProxyPools(base, manager)
+		internalserviceapp.RefreshSharedProviders(base, manager)
 	}
 	return nil
 }
@@ -304,6 +307,11 @@ func (s *Server) reloadSystemRuntimeSettings(keys []string) {
 	}
 	if manager != nil && !onlyNonProviderLists(keys) {
 		internalserviceapp.SyncConfigDerivedAuthsForTenantInPlace(cfg, manager, identity.SystemTenantID)
+		// The entries the platform shares are read from the system
+		// configuration by every grantee; a change here reaches them too.
+		if usage.HasSharedProviders() {
+			internalserviceapp.RefreshSharedProviders(cfg, manager)
+		}
 	}
 	if needsModelRefresh(keys) && s.configSync.modelsChanged != nil {
 		s.configSync.modelsChanged(identity.SystemTenantID)

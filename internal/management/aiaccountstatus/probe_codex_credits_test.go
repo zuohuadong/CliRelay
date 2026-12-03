@@ -66,3 +66,18 @@ func TestParseCodexUsageMenuAbsent(t *testing.T) {
 		t.Fatalf("rows = %+v, want nil", rows)
 	}
 }
+
+// Codex renders the balance as a decimal *string*; a value the probe cannot
+// parse must leave has_balance false rather than silently reporting zero.
+func TestParseCodexCreditsStringBalance(t *testing.T) {
+	got := parseCodexCredits(gjson.Parse(`{"has_credits":true,"unlimited":false,"balance":"59514.9227660000"}`))
+	if got == nil || !got.HasBalance {
+		t.Fatalf("string balance = %+v, want has_balance", got)
+	}
+	if got.Balance != 59514.922766 {
+		t.Fatalf("balance = %v, want 59514.922766", got.Balance)
+	}
+	if bad := parseCodexCredits(gjson.Parse(`{"has_credits":true,"balance":"n/a"}`)); bad == nil || bad.HasBalance {
+		t.Fatalf("unparseable balance = %+v, want has_balance false", bad)
+	}
+}

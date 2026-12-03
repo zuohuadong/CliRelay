@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -302,9 +303,19 @@ func parseCodexCredits(credits gjson.Result) *usage.CreditBalance {
 		HasCredits: firstJSONResult(credits, "has_credits", "hasCredits").Bool(),
 		Unlimited:  firstJSONResult(credits, "unlimited").Bool(),
 	}
-	if balance := firstJSONResult(credits, "balance"); balance.Exists() && balance.Type == gjson.Number {
-		out.Balance = balance.Float()
-		out.HasBalance = true
+	// Codex sends the balance as a *string* ("59514.9227660000"), so a number
+	// check alone would drop every real balance. Accept both shapes.
+	if balance := firstJSONResult(credits, "balance"); balance.Exists() {
+		switch balance.Type {
+		case gjson.Number:
+			out.Balance = balance.Float()
+			out.HasBalance = true
+		case gjson.String:
+			if parsed, err := strconv.ParseFloat(strings.TrimSpace(balance.String()), 64); err == nil {
+				out.Balance = parsed
+				out.HasBalance = true
+			}
+		}
 	}
 	if !out.HasBalance && !out.HasCredits && !out.Unlimited {
 		return nil

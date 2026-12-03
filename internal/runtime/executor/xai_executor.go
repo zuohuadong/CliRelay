@@ -403,6 +403,9 @@ func (e *XAIExecutor) prepareResponsesRequest(ctx context.Context, auth *cliprox
 	// Replayed hosted-tool calls must deserialize too: xAI's web_search_call
 	// action requires a url that other Responses producers never write.
 	body, _ = sanitizeXAIWebSearchInputItems(body)
+	// Last, after every rewrite that can remove a tool: xAI rejects a
+	// tool_choice that has nothing left to choose.
+	body = dropToolChoiceWithoutTools(body)
 	sets := map[string][]byte{
 		"stream": util.JSONBool(stream),
 	}

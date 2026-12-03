@@ -400,6 +400,9 @@ func (e *XAIExecutor) prepareResponsesRequest(ctx context.Context, auth *cliprox
 	// Replayed reasoning must reach xAI exactly as it issued it; a null member is
 	// what turns a valid compaction blob into an undecodable one.
 	body = sanitizeXAIReasoningInputItems(body)
+	// Replayed hosted-tool calls must deserialize too: xAI's web_search_call
+	// action requires a url that other Responses producers never write.
+	body, _ = sanitizeXAIWebSearchInputItems(body)
 	sets := map[string][]byte{
 		"stream": util.JSONBool(stream),
 	}

@@ -96,6 +96,51 @@ func dropCodexReasoningItems(body []byte, drop func(ciphertext string) bool) ([]
 	return updated, dropped
 }
 
+// dropCodexCompactionItems removes replayed compaction items.
+//
+// A compaction item is an opaque blob the upstream issued (see
+// isCodexCompactionItemType) and normally has to be replayed byte for byte. It is
+// bound to the account that minted it just like reasoning ciphertext, so when the
+// upstream has already refused the request for unreadable ciphertext the blob is
+// the remaining suspect: dropping it lets the same history be compacted again
+// instead of failing the turn.
+func dropCodexCompactionItems(body []byte) ([]byte, int) {
+	if len(body) == 0 || !bytes.Contains(body, []byte(`"compaction`)) {
+		return body, 0
+	}
+	input := gjson.GetBytes(body, "input")
+	if !input.IsArray() {
+		return body, 0
+	}
+	kept := make([][]byte, 0, 16)
+	dropped := 0
+	input.ForEach(func(_, item gjson.Result) bool {
+		if isCodexCompactionItemType(strings.TrimSpace(item.Get("type").String())) {
+			dropped++
+			return true
+		}
+		kept = append(kept, []byte(item.Raw))
+		return true
+	})
+	if dropped == 0 {
+		return body, 0
+	}
+	rebuilt := make([]byte, 0, len(input.Raw))
+	rebuilt = append(rebuilt, '[')
+	for i, raw := range kept {
+		if i > 0 {
+			rebuilt = append(rebuilt, ',')
+		}
+		rebuilt = append(rebuilt, raw...)
+	}
+	rebuilt = append(rebuilt, ']')
+	updated, err := sjson.SetRawBytes(body, "input", rebuilt)
+	if err != nil {
+		return body, 0
+	}
+	return updated, dropped
+}
+
 // mergeCodexClientInclude adds the `include` entries the client asked for to the
 // ones the translator wrote.
 //

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -74,5 +75,51 @@ func TestCodexRetriesWhenOnlyTheMessageNamesTheRefusal(t *testing.T) {
 	}
 	if got := replayedCiphertexts(calls[1].Plain(t)); len(got) != 0 {
 		t.Fatalf("retry still replays reasoning: %q", got)
+	}
+}
+
+// A compaction request from Codex Desktop replays a compaction blob that is
+// bound to the account that minted it. When the upstream refuses the reasoning
+// and the blob is what is left, the retry has to drop the blob too, otherwise
+// the turn dies with the same 400.
+func TestCodexRetryDropsCompactionItems(t *testing.T) {
+	compaction := `{"type":"compaction","id":"cmp_1","encrypted_content":"` + openAICipherA + `"}`
+	payload := responsesWithInput(compaction, reasoningItem(openAICipherB))
+	env := newCodexExecEnv(t, codexLoggingConfig())
+	env.Upstream.respond = answerWithCipherRejectionThenSuccess
+	if _, err := env.Do(t, codexCall{Auth: codexOAuthAuth(), From: "openai-response", Payload: payload}); err != nil {
+		t.Fatalf("the retry should have rescued the turn, got %v", err)
+	}
+	calls := env.Upstream.Calls()
+	if len(calls) != 2 {
+		t.Fatalf("upstream saw %d requests, want original + one retry", len(calls))
+	}
+	first := calls[0].Plain(t)
+	if !strings.Contains(string(first), `"type":"compaction"`) {
+		t.Fatalf("first attempt should replay the compaction blob: %s", first)
+	}
+	second := calls[1].Plain(t)
+	if strings.Contains(string(second), `"type":"compaction"`) || strings.Contains(string(second), `"encrypted_content"`) {
+		t.Fatalf("retry still replays ciphertext: %s", second)
+	}
+	if got, want := inputTypes(second), []string{"message", "message", "message"}; !equalStrings(got, want) {
+		t.Fatalf("retry input = %q, want %q", got, want)
+	}
+}
+
+func TestDropCodexCompactionItems(t *testing.T) {
+	body := []byte(`{"input":[{"type":"message","role":"user","content":[]},{"type":"compaction_summary","encrypted_content":"x"},{"type":"reasoning","encrypted_content":"y"}]}`)
+	out, dropped := dropCodexCompactionItems(body)
+	if dropped != 1 {
+		t.Fatalf("dropped = %d, want 1", dropped)
+	}
+	if strings.Contains(string(out), "compaction") {
+		t.Fatalf("compaction item survived: %s", out)
+	}
+	if !strings.Contains(string(out), `"type":"reasoning"`) {
+		t.Fatalf("reasoning must be left to the reasoning drop: %s", out)
+	}
+	if _, dropped := dropCodexCompactionItems([]byte(`{"input":[]}`)); dropped != 0 {
+		t.Fatal("nothing to drop, but something was")
 	}
 }

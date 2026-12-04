@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
@@ -292,21 +293,127 @@ func devinIsRequestLevelRefusal(err error) bool {
 	return status.code == http.StatusBadRequest
 }
 
+// devinRefusedDescriptions remembers the tool prose this upstream has already
+// refused, so the second request of a session does not have to be refused again
+// to learn what the first one taught us.
+//
+// It is package level on purpose: the refusal is a property of the upstream, not
+// of one credential or one tenant, and a fresh executor per config reload would
+// otherwise forget it on every reload.
+var (
+	devinRefusedDescriptionsMu  sync.Mutex
+	devinRefusedDescriptions    = map[string]struct{}{}
+	devinRefusedDescriptionsMax = 256
+)
+
+// devinToolDescriptionTexts lists the non-empty descriptions of the function
+// declarations in body.
+func devinToolDescriptionTexts(body []byte) []string {
+	root, ok := devinDecodeBody(body)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, declaration := range devinFunctionDeclarations(root) {
+		if description, ok := declaration["description"].(string); ok && strings.TrimSpace(description) != "" {
+			out = append(out, description)
+		}
+	}
+	return out
+}
+
+// devinRememberRefusedDescriptions records that the upstream refused this
+// catalog, so later requests drop the prose before asking.
+func devinRememberRefusedDescriptions(body []byte) {
+	texts := devinToolDescriptionTexts(body)
+	if len(texts) == 0 {
+		return
+	}
+	devinRefusedDescriptionsMu.Lock()
+	defer devinRefusedDescriptionsMu.Unlock()
+	if len(devinRefusedDescriptions) >= devinRefusedDescriptionsMax {
+		return
+	}
+	for _, text := range texts {
+		devinRefusedDescriptions[text] = struct{}{}
+	}
+}
+
+// devinFormatBody drops the descriptions the upstream has already refused and
+// reports whether anything was removed. It is the cheap path: the catalog is
+// sent whole until the upstream objects once.
+func devinFormatBody(body []byte) ([]byte, bool) {
+	root, ok := devinDecodeBody(body)
+	if !ok {
+		return body, false
+	}
+	devinRefusedDescriptionsMu.Lock()
+	known := len(devinRefusedDescriptions) > 0
+	if known {
+		removedAny := false
+		for _, declaration := range devinFunctionDeclarations(root) {
+			description, _ := declaration["description"].(string)
+			if _, refused := devinRefusedDescriptions[description]; refused {
+				delete(declaration, "description")
+				removedAny = true
+			}
+		}
+		devinRefusedDescriptionsMu.Unlock()
+		if !removedAny {
+			return body, false
+		}
+	} else {
+		devinRefusedDescriptionsMu.Unlock()
+		return body, false
+	}
+	encoded, err := json.Marshal(root)
+	if err != nil {
+		return body, false
+	}
+	return encoded, true
+}
+
 // devinBodyWithoutToolDescriptions drops the prose from every function
 // declaration, keeping names and parameter schemas intact, and reports whether
 // anything was removed.
 func devinBodyWithoutToolDescriptions(body []byte) ([]byte, bool) {
+	root, ok := devinDecodeBody(body)
+	if !ok {
+		return nil, false
+	}
+	removed := false
+	for _, declaration := range devinFunctionDeclarations(root) {
+		if description, ok := declaration["description"].(string); ok && strings.TrimSpace(description) != "" {
+			delete(declaration, "description")
+			removed = true
+		}
+	}
+	if !removed {
+		return nil, false
+	}
+	encoded, err := json.Marshal(root)
+	if err != nil {
+		return nil, false
+	}
+	return encoded, true
+}
+
+// devinDecodeBody decodes a translated Gemini request body, keeping numbers as
+// json.Number so values the prompt is built from survive the round trip.
+func devinDecodeBody(body []byte) (map[string]any, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
-	// Tool arguments and schemas carry numbers the prompt is built from; decoding
-	// them as json.Number keeps them byte-identical on the way back out instead of
-	// routing every one through float64.
 	decoder.UseNumber()
 	var root map[string]any
 	if err := decoder.Decode(&root); err != nil {
 		return nil, false
 	}
+	return root, true
+}
+
+// devinFunctionDeclarations flattens tools[].functionDeclarations[].
+func devinFunctionDeclarations(root map[string]any) []map[string]any {
 	tools, _ := root["tools"].([]any)
-	removed := false
+	var out []map[string]any
 	for _, tool := range tools {
 		toolMap, ok := tool.(map[string]any)
 		if !ok {
@@ -314,24 +421,12 @@ func devinBodyWithoutToolDescriptions(body []byte) ([]byte, bool) {
 		}
 		declarations, _ := toolMap["functionDeclarations"].([]any)
 		for _, declaration := range declarations {
-			declMap, ok := declaration.(map[string]any)
-			if !ok {
-				continue
-			}
-			if description, ok := declMap["description"].(string); ok && strings.TrimSpace(description) != "" {
-				delete(declMap, "description")
-				removed = true
+			if declMap, ok := declaration.(map[string]any); ok {
+				out = append(out, declMap)
 			}
 		}
 	}
-	if !removed {
-		return nil, false
-	}
-	stripped, err := json.Marshal(root)
-	if err != nil {
-		return nil, false
-	}
-	return stripped, true
+	return out
 }
 
 // Execute performs a non-streaming request.
@@ -347,7 +442,8 @@ func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	}
 	body = execCtx.ApplyPayloadConfig(body, body)
 
-	sentBody := body
+	sentBody, _ := devinFormatBody(body)
+	rememberCatalog := false
 	var (
 		httpResp *http.Response
 		upstream devinUpstreamRequest
@@ -366,6 +462,9 @@ func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 			log.Errorf("devin executor: close response body: %v", errClose)
 		}
 		if errRead == nil {
+			if rememberCatalog {
+				devinRememberRefusedDescriptions(body)
+			}
 			break
 		}
 		// The upstream rejected the wording of the tool catalog, not the call:
@@ -373,6 +472,7 @@ func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		if stripped, ok := e.devinToolDescriptionRetry(errRead, sentBody, attempt); ok {
 			log.Infof("devin executor: retrying without tool descriptions after %v", errRead)
 			sentBody = stripped
+			rememberCatalog = true
 			continue
 		}
 		reporter.trackFailure(execCtx.Context, &errRead)
@@ -406,7 +506,8 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	// so the retry has to happen before the caller is given one: a stream that
 	// opens and then dies with only an error in it cannot be retried
 	// transparently once the client already has its headers.
-	sentBody := body
+	sentBody, _ := devinFormatBody(body)
+	rememberCatalog := false
 	var (
 		httpResp *http.Response
 		upstream devinUpstreamRequest
@@ -426,6 +527,9 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			break
 		}
 		pending = []devinPendingFrame{{flag: flag, payload: payload}}
+		if rememberCatalog {
+			devinRememberRefusedDescriptions(body)
+		}
 		if flag&connectFlagEndStream == 0 {
 			break
 		}
@@ -442,6 +546,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			return nil, errUpstream
 		}
 		log.Infof("devin executor: retrying stream without tool descriptions after %v", errUpstream)
+		rememberCatalog = true
 		if errClose := httpResp.Body.Close(); errClose != nil {
 			log.Errorf("devin executor: close response body: %v", errClose)
 		}

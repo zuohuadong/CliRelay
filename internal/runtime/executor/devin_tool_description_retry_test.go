@@ -72,7 +72,22 @@ func devinRequestWithTool(stream bool) cliproxyexecutor.Request {
 	}
 }
 
+// resetDevinRefusedDescriptions clears the package-level refusal cache so tests
+// do not inherit what an earlier case taught the executor.
+func resetDevinRefusedDescriptions(t *testing.T) {
+	t.Helper()
+	devinRefusedDescriptionsMu.Lock()
+	devinRefusedDescriptions = map[string]struct{}{}
+	devinRefusedDescriptionsMu.Unlock()
+	t.Cleanup(func() {
+		devinRefusedDescriptionsMu.Lock()
+		devinRefusedDescriptions = map[string]struct{}{}
+		devinRefusedDescriptionsMu.Unlock()
+	})
+}
+
 func TestDevinBodyWithoutToolDescriptions(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
 	body := []byte(`{"tools":[{"functionDeclarations":[{"name":"a","description":"prose","parameters":{"type":"object"}},{"name":"b","parameters":{"type":"object"}}]}]}`)
 	stripped, ok := devinBodyWithoutToolDescriptions(body)
 	if !ok {
@@ -97,6 +112,7 @@ func TestDevinBodyWithoutToolDescriptions(t *testing.T) {
 }
 
 func TestDevinIsRequestLevelRefusal(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
 	if !devinIsRequestLevelRefusal(statusErr{code: http.StatusBadRequest, msg: "refused"}) {
 		t.Fatal("a 400 must be retryable")
 	}
@@ -109,6 +125,7 @@ func TestDevinIsRequestLevelRefusal(t *testing.T) {
 }
 
 func TestDevinStreamRetriesWithoutToolDescriptions(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
 	attempts := 0
 	var secondDescriptions []string
 	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -156,6 +173,7 @@ func TestDevinStreamRetriesWithoutToolDescriptions(t *testing.T) {
 }
 
 func TestDevinStreamKeepsCredentialRefusal(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
 	attempts := 0
 	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
 		attempts++
@@ -181,6 +199,7 @@ func TestDevinStreamKeepsCredentialRefusal(t *testing.T) {
 }
 
 func TestDevinExecuteRetriesWithoutToolDescriptions(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
 	attempts := 0
 	var secondDescriptions []string
 	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -217,5 +236,62 @@ func TestDevinExecuteRetriesWithoutToolDescriptions(t *testing.T) {
 	}
 	if got := gjson.GetBytes(resp.Payload, "choices.0.message.content").String(); got != "pong" {
 		t.Fatalf("content = %q", got)
+	}
+}
+
+// TestDevinStripsRememberedDescriptionsUpFront pins the point of the cache: the
+// second turn of a Codex session must not spend a refused upstream call to
+// relearn what the first turn already learned.
+func TestDevinStripsRememberedDescriptionsUpFront(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+
+	var firstAttemptStripped []string
+	attempts := 0
+	refuse := true
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		attempts++
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		descriptions := devinToolDescriptions(t, body)
+		if refuse && attempts == 1 {
+			firstAttemptStripped = descriptions
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+				Body:       io.NopCloser(bytes.NewReader(devinRefusalFrame("permission_denied", "Unable to process request due to an MCP configuration issue."))),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(devinTextFrame(t, "pong")),
+		}, nil
+	}))
+
+	executor := NewDevinExecutor(&config.Config{})
+	auth := devinTestAuth("https://upstream.test")
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+
+	// First turn: whole catalog, refused, retried without prose.
+	if _, err := executor.Execute(ctx, auth, devinRequestWithTool(false), opts); err != nil {
+		t.Fatalf("first Execute: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("first turn attempts = %d, want 2", attempts)
+	}
+	if len(firstAttemptStripped) != 1 || firstAttemptStripped[0] == "" {
+		t.Fatalf("first turn did not send the catalog whole: %#v", firstAttemptStripped)
+	}
+
+	// Second turn: same catalog, already known to be refused, sent stripped once.
+	refuse = false
+	attempts = 0
+	if _, err := executor.Execute(ctx, auth, devinRequestWithTool(false), opts); err != nil {
+		t.Fatalf("second Execute: %v", err)
+	}
+	if attempts != 1 {
+		t.Fatalf("second turn attempts = %d, want 1: the remembered refusal must skip the probe", attempts)
 	}
 }

@@ -700,7 +700,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// Counters for the drop that produced nothing: the shape of what did
 		// arrive is the only way to tell a thinking-only answer from a frame we
 		// cannot decode.
-		var textBytes, thinkingBytes, stops, tools, undecodable int
+		var textBytes, thinkingBytes, stops, tools, undecodable, emptyLines int
 		// sawContent marks a stream that produced something the client can read:
 		// text, reasoning or a tool call. Lifecycle events alone (response.created)
 		// are not content, so a stream that died after them can still be reopened
@@ -748,6 +748,10 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				if chunk != nil {
 					lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, chunk, &param)
 					for i := range lines {
+						if len(strings.TrimSpace(lines[i])) == 0 {
+							emptyLines++
+							continue
+						}
 						out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
 						emitted = true
 					}
@@ -780,6 +784,12 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// as a reply that never completes, which the Responses tracker blames on the
 		// credential. Say what happened instead, and do not let it read as a
 		// half-finished completion.
+		if emptyLines > 0 {
+			// The translator answered a chunk with empty strings: the client sees
+			// nothing for content the upstream did send.
+			log.Warnf("devin executor: %d translated chunk(s) were empty (frames=%d text=%dB tools=%d format=%s model=%s)",
+				emptyLines, frames, textBytes, tools, execCtx.SourceFormat.String(), upstream.modelUID)
+		}
 		if !sawContent {
 			// Nothing the client could read came back, and the retries are spent:
 			// say the upstream produced nothing instead of closing a stream that

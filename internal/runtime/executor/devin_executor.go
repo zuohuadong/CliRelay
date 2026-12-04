@@ -225,6 +225,115 @@ func authID(auth *cliproxyauth.Auth) string {
 	return auth.ID
 }
 
+// devinPendingFrame carries a frame a caller already read while checking for an
+// immediate refusal.
+type devinPendingFrame struct {
+	flag    byte
+	payload []byte
+}
+
+// openDevinUpstream builds and sends one upstream call.
+//
+// The non-2xx branch publishes the upstream body as failure content, which is
+// why it takes the caller's payload: the description retry below calls this
+// twice and both attempts have to show up in the request log.
+func (e *DevinExecutor) openDevinUpstream(execCtx *ExecutionContext, auth *cliproxyauth.Auth, body, requestPayload []byte) (*http.Response, devinUpstreamRequest, error) {
+	upstream, err := e.prepareUpstream(auth, execCtx.BaseModel, body)
+	if err != nil {
+		return nil, upstream, err
+	}
+	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, upstream.url, bytes.NewReader(upstream.body))
+	if err != nil {
+		return nil, upstream, err
+	}
+	if err = e.PrepareRequest(httpReq, auth); err != nil {
+		return nil, upstream, err
+	}
+	httpResp, err := execCtx.HTTPClient(0).Do(httpReq)
+	if err != nil {
+		return nil, upstream, err
+	}
+	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		b := readUpstreamErrorBody(e.Identifier(), httpResp.Body)
+		if errClose := httpResp.Body.Close(); errClose != nil {
+			log.Errorf("devin executor: close response body: %v", errClose)
+		}
+		execCtx.Reporter().publishFailureWithContent(execCtx.Context, string(requestPayload), string(b))
+		return nil, upstream, devinStatusErr(httpResp.StatusCode, httpResp.Header, b)
+	}
+	return httpResp, upstream, nil
+}
+
+// devinToolDescriptionRetry answers the body to resend when err is the
+// upstream's request-level refusal and the request still carried tool prose.
+//
+// Devin refuses some stock CLI tool descriptions outright: Codex's shell tools
+// ("Runs a command in a PTY, returning output or a session ID for ongoing
+// interaction.") draw "Unable to process request due to an MCP configuration
+// issue." before the first byte, while the same tools with their names and
+// parameter schemas but no prose are accepted. The upstream is validating the
+// wording of the catalog, not the call, so one retry without the descriptions
+// is enough; a second refusal is final and reported as it arrives.
+func (e *DevinExecutor) devinToolDescriptionRetry(err error, sentBody []byte, attempt int) ([]byte, bool) {
+	if attempt > 0 || !devinIsRequestLevelRefusal(err) {
+		return nil, false
+	}
+	return devinBodyWithoutToolDescriptions(sentBody)
+}
+
+// devinIsRequestLevelRefusal reports whether err is the refusal the upstream
+// sends when it will not accept the request as written. devinEndStreamError
+// answers 400 for those and keeps 401 for credential verdicts.
+func devinIsRequestLevelRefusal(err error) bool {
+	var status statusErr
+	if !errors.As(err, &status) {
+		return false
+	}
+	return status.code == http.StatusBadRequest
+}
+
+// devinBodyWithoutToolDescriptions drops the prose from every function
+// declaration, keeping names and parameter schemas intact, and reports whether
+// anything was removed.
+func devinBodyWithoutToolDescriptions(body []byte) ([]byte, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	// Tool arguments and schemas carry numbers the prompt is built from; decoding
+	// them as json.Number keeps them byte-identical on the way back out instead of
+	// routing every one through float64.
+	decoder.UseNumber()
+	var root map[string]any
+	if err := decoder.Decode(&root); err != nil {
+		return nil, false
+	}
+	tools, _ := root["tools"].([]any)
+	removed := false
+	for _, tool := range tools {
+		toolMap, ok := tool.(map[string]any)
+		if !ok {
+			continue
+		}
+		declarations, _ := toolMap["functionDeclarations"].([]any)
+		for _, declaration := range declarations {
+			declMap, ok := declaration.(map[string]any)
+			if !ok {
+				continue
+			}
+			if description, ok := declMap["description"].(string); ok && strings.TrimSpace(description) != "" {
+				delete(declMap, "description")
+				removed = true
+			}
+		}
+	}
+	if !removed {
+		return nil, false
+	}
+	stripped, err := json.Marshal(root)
+	if err != nil {
+		return nil, false
+	}
+	return stripped, true
+}
+
 // Execute performs a non-streaming request.
 func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 	execCtx := newExecutionContext(ctx, e.Identifier(), e.cfg, auth, req, opts, ExecutionOptions{
@@ -238,40 +347,34 @@ func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	}
 	body = execCtx.ApplyPayloadConfig(body, body)
 
-	upstream, err := e.prepareUpstream(auth, execCtx.BaseModel, body)
-	if err != nil {
-		reporter.trackFailure(execCtx.Context, &err)
-		return cliproxyexecutor.Response{}, err
-	}
-
-	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, upstream.url, bytes.NewReader(upstream.body))
-	if err != nil {
-		reporter.trackFailure(execCtx.Context, &err)
-		return cliproxyexecutor.Response{}, err
-	}
-	if err = e.PrepareRequest(httpReq, auth); err != nil {
-		reporter.trackFailure(execCtx.Context, &err)
-		return cliproxyexecutor.Response{}, err
-	}
-
-	httpResp, err := execCtx.HTTPClient(0).Do(httpReq)
-	if err != nil {
-		reporter.trackFailure(execCtx.Context, &err)
-		return cliproxyexecutor.Response{}, err
-	}
-	defer func() {
+	sentBody := body
+	var (
+		httpResp *http.Response
+		upstream devinUpstreamRequest
+		agg      *devinAggregate
+	)
+	for attempt := 0; ; attempt++ {
+		resp, built, errSend := e.openDevinUpstream(execCtx, auth, sentBody, req.Payload)
+		if errSend != nil {
+			reporter.trackFailure(execCtx.Context, &errSend)
+			return cliproxyexecutor.Response{}, errSend
+		}
+		httpResp, upstream = resp, built
+		var errRead error
+		agg, errRead = readDevinFrames(httpResp.Body)
 		if errClose := httpResp.Body.Close(); errClose != nil {
 			log.Errorf("devin executor: close response body: %v", errClose)
 		}
-	}()
-	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-		b := readUpstreamErrorBody(e.Identifier(), httpResp.Body)
-		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), string(b))
-		return cliproxyexecutor.Response{}, devinStatusErr(httpResp.StatusCode, httpResp.Header, b)
-	}
-
-	agg, errRead := readDevinFrames(httpResp.Body)
-	if errRead != nil {
+		if errRead == nil {
+			break
+		}
+		// The upstream rejected the wording of the tool catalog, not the call:
+		// resend once with the descriptions removed.
+		if stripped, ok := e.devinToolDescriptionRetry(errRead, sentBody, attempt); ok {
+			log.Infof("devin executor: retrying without tool descriptions after %v", errRead)
+			sentBody = stripped
+			continue
+		}
 		reporter.trackFailure(execCtx.Context, &errRead)
 		return cliproxyexecutor.Response{}, errRead
 	}
@@ -299,34 +402,51 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	}
 	body = execCtx.ApplyPayloadConfig(body, body)
 
-	upstream, err := e.prepareUpstream(auth, execCtx.BaseModel, body)
-	if err != nil {
-		reporter.trackFailure(execCtx.Context, &err)
-		return nil, err
-	}
-
-	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, upstream.url, bytes.NewReader(upstream.body))
-	if err != nil {
-		reporter.trackFailure(execCtx.Context, &err)
-		return nil, err
-	}
-	if err = e.PrepareRequest(httpReq, auth); err != nil {
-		reporter.trackFailure(execCtx.Context, &err)
-		return nil, err
-	}
-
-	httpResp, err := execCtx.HTTPClient(0).Do(httpReq)
-	if err != nil {
-		reporter.trackFailure(execCtx.Context, &err)
-		return nil, err
-	}
-	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-		b := readUpstreamErrorBody(e.Identifier(), httpResp.Body)
+	// The upstream answers this refusal as the first frame of an HTTP 200 stream,
+	// so the retry has to happen before the caller is given one: a stream that
+	// opens and then dies with only an error in it cannot be retried
+	// transparently once the client already has its headers.
+	sentBody := body
+	var (
+		httpResp *http.Response
+		upstream devinUpstreamRequest
+		pending  []devinPendingFrame
+		peekErr  error
+	)
+	for attempt := 0; ; attempt++ {
+		resp, built, errSend := e.openDevinUpstream(execCtx, auth, sentBody, req.Payload)
+		if errSend != nil {
+			reporter.trackFailure(execCtx.Context, &errSend)
+			return nil, errSend
+		}
+		httpResp, upstream = resp, built
+		flag, payload, errPeek := readConnectFrame(httpResp.Body)
+		if errPeek != nil {
+			peekErr = errPeek
+			break
+		}
+		pending = []devinPendingFrame{{flag: flag, payload: payload}}
+		if flag&connectFlagEndStream == 0 {
+			break
+		}
+		errUpstream := devinEndStreamError(payload)
+		if errUpstream == nil {
+			break
+		}
+		stripped, ok := e.devinToolDescriptionRetry(errUpstream, sentBody, attempt)
+		if !ok {
+			if errClose := httpResp.Body.Close(); errClose != nil {
+				log.Errorf("devin executor: close response body: %v", errClose)
+			}
+			reporter.publishFailure(execCtx.Context)
+			return nil, errUpstream
+		}
+		log.Infof("devin executor: retrying stream without tool descriptions after %v", errUpstream)
 		if errClose := httpResp.Body.Close(); errClose != nil {
 			log.Errorf("devin executor: close response body: %v", errClose)
 		}
-		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), string(b))
-		return nil, devinStatusErr(httpResp.StatusCode, httpResp.Header, b)
+		sentBody = stripped
+		pending = nil
 	}
 
 	out := make(chan cliproxyexecutor.StreamChunk)
@@ -339,8 +459,24 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		}()
 		var param any
 		var toolAccumulator devinToolAccumulator
+		// nextFrame replays the frame read while checking for a refusal, then
+		// reads the rest of the stream.
+		pendingIndex := 0
+		nextFrame := func() (byte, []byte, error) {
+			if peekErr != nil {
+				err := peekErr
+				peekErr = nil
+				return 0, nil, err
+			}
+			if pendingIndex < len(pending) {
+				frame := pending[pendingIndex]
+				pendingIndex++
+				return frame.flag, frame.payload, nil
+			}
+			return readConnectFrame(httpResp.Body)
+		}
 		for {
-			flag, payload, errRead := readConnectFrame(httpResp.Body)
+			flag, payload, errRead := nextFrame()
 			if errRead != nil {
 				if errors.Is(errRead, io.EOF) || errors.Is(errRead, io.ErrUnexpectedEOF) {
 					break

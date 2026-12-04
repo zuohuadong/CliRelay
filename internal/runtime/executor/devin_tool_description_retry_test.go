@@ -1,0 +1,221 @@
+package executor
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
+	"github.com/tidwall/gjson"
+	"google.golang.org/protobuf/encoding/protowire"
+)
+
+// devinToolDescriptions returns the description of every tool in the framed
+// protobuf request (field 10 = tool, field 2 = description).
+func devinToolDescriptions(t *testing.T, body []byte) []string {
+	t.Helper()
+	_, payload, errFrame := readConnectFrame(bytes.NewReader(body))
+	if errFrame != nil {
+		t.Fatalf("read connect frame: %v", errFrame)
+	}
+	fields := decodeDevinFields(t, payload)
+	var out []string
+	for _, tool := range fields[10] {
+		toolFields := decodeDevinFields(t, tool)
+		if len(toolFields[2]) == 0 {
+			out = append(out, "")
+			continue
+		}
+		out = append(out, string(toolFields[2][0]))
+	}
+	return out
+}
+
+// devinRefusalFrame is the end-stream frame the upstream sends when it will not
+// accept the request as written.
+func devinRefusalFrame(code, message string) []byte {
+	return wrapConnectEnvelopeWithFlagForTest(
+		connectFlagEndStream,
+		[]byte(`{"error":{"code":"`+code+`","message":"`+message+`"}}`),
+	)
+}
+
+func devinTextFrame(t *testing.T, text string) []byte {
+	t.Helper()
+	var frame []byte
+	frame = protowire.AppendTag(frame, 3, protowire.BytesType)
+	frame = protowire.AppendString(frame, text)
+	frame = protowire.AppendTag(frame, 5, protowire.VarintType)
+	frame = protowire.AppendVarint(frame, 2)
+	return frame
+}
+
+// devinRequestWithTool is an OpenAI-shaped request whose translated Gemini body
+// carries one function declaration with prose, the catalog shape Devin refuses.
+func devinRequestWithTool(stream bool) cliproxyexecutor.Request {
+	streaming := ""
+	if stream {
+		streaming = `"stream":true,`
+	}
+	return cliproxyexecutor.Request{
+		Model: "swe-2",
+		Payload: []byte(`{"model":"swe-2",` + streaming + `"messages":[{"role":"user","content":"ping"}],"tools":[` +
+			`{"type":"function","function":{"name":"exec_command",` +
+			`"description":"Runs a command in a PTY, returning output or a session ID for ongoing interaction.",` +
+			`"parameters":{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}}}]}`),
+	}
+}
+
+func TestDevinBodyWithoutToolDescriptions(t *testing.T) {
+	body := []byte(`{"tools":[{"functionDeclarations":[{"name":"a","description":"prose","parameters":{"type":"object"}},{"name":"b","parameters":{"type":"object"}}]}]}`)
+	stripped, ok := devinBodyWithoutToolDescriptions(body)
+	if !ok {
+		t.Fatal("expected the body to change")
+	}
+	if !gjson.ValidBytes(stripped) {
+		t.Fatalf("stripped body is not JSON: %s", stripped)
+	}
+	if strings.Contains(string(stripped), "prose") {
+		t.Fatalf("description survived: %s", stripped)
+	}
+	if !strings.Contains(string(stripped), `"name":"b"`) {
+		t.Fatalf("declaration without prose was dropped: %s", stripped)
+	}
+
+	if _, ok := devinBodyWithoutToolDescriptions([]byte(`{"tools":[{"functionDeclarations":[{"name":"b"}]}]}`)); ok {
+		t.Fatal("a body with no descriptions must report no change")
+	}
+	if _, ok := devinBodyWithoutToolDescriptions([]byte(`not json`)); ok {
+		t.Fatal("invalid JSON must report no change")
+	}
+}
+
+func TestDevinIsRequestLevelRefusal(t *testing.T) {
+	if !devinIsRequestLevelRefusal(statusErr{code: http.StatusBadRequest, msg: "refused"}) {
+		t.Fatal("a 400 must be retryable")
+	}
+	if devinIsRequestLevelRefusal(statusErr{code: http.StatusUnauthorized, msg: "bad token"}) {
+		t.Fatal("a 401 must not be retried: it is a credential verdict")
+	}
+	if devinIsRequestLevelRefusal(errors.New("boom")) {
+		t.Fatal("an untyped error must not be retried")
+	}
+}
+
+func TestDevinStreamRetriesWithoutToolDescriptions(t *testing.T) {
+	attempts := 0
+	var secondDescriptions []string
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		attempts++
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		if attempts == 1 {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+				Body:       io.NopCloser(bytes.NewReader(devinRefusalFrame("permission_denied", "Unable to process request due to an MCP configuration issue."))),
+			}, nil
+		}
+		secondDescriptions = devinToolDescriptions(t, body)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(devinTextFrame(t, "po")),
+		}, nil
+	}))
+
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+	result, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), devinRequestWithTool(true), opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var content strings.Builder
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error: %v", chunk.Err)
+		}
+		content.WriteString(gjson.GetBytes(chunk.Payload, "choices.0.delta.content").String())
+	}
+	if attempts != 2 {
+		t.Fatalf("upstream attempts = %d, want 2", attempts)
+	}
+	if len(secondDescriptions) != 1 || secondDescriptions[0] != "" {
+		t.Fatalf("retry still carried descriptions: %#v", secondDescriptions)
+	}
+	if got := content.String(); got != "po" {
+		t.Fatalf("streamed content = %q", got)
+	}
+}
+
+func TestDevinStreamKeepsCredentialRefusal(t *testing.T) {
+	attempts := 0
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       io.NopCloser(bytes.NewReader(devinRefusalFrame("unauthenticated", "invalid session token"))),
+		}, nil
+	}))
+
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+	_, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), devinRequestWithTool(true), opts)
+	if err == nil {
+		t.Fatal("expected the credential refusal to surface")
+	}
+	var status statusErr
+	if !errors.As(err, &status) || status.code != http.StatusUnauthorized {
+		t.Fatalf("error = %v, want 401", err)
+	}
+	if attempts != 1 {
+		t.Fatalf("upstream attempts = %d, want 1: a credential verdict must not be retried", attempts)
+	}
+}
+
+func TestDevinExecuteRetriesWithoutToolDescriptions(t *testing.T) {
+	attempts := 0
+	var secondDescriptions []string
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		attempts++
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		if attempts == 1 {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+				Body:       io.NopCloser(bytes.NewReader(devinRefusalFrame("permission_denied", "Unable to process request due to an MCP configuration issue."))),
+			}, nil
+		}
+		secondDescriptions = devinToolDescriptions(t, body)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(devinTextFrame(t, "pong")),
+		}, nil
+	}))
+
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+	resp, err := NewDevinExecutor(&config.Config{}).Execute(ctx, devinTestAuth("https://upstream.test"), devinRequestWithTool(false), opts)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("upstream attempts = %d, want 2", attempts)
+	}
+	if len(secondDescriptions) != 1 || secondDescriptions[0] != "" {
+		t.Fatalf("retry still carried descriptions: %#v", secondDescriptions)
+	}
+	if got := gjson.GetBytes(resp.Payload, "choices.0.message.content").String(); got != "pong" {
+		t.Fatalf("content = %q", got)
+	}
+}

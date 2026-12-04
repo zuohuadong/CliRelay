@@ -107,7 +107,12 @@ func (t *responsesStreamCompletionTracker) ErrIfIncomplete() error {
 	// When nothing at all was seen, the bytes that did arrive say why: a chunk
 	// that is not an SSE block (no "data:" line) never becomes an event, so the
 	// stream reads as empty even though the executor emitted something.
-	log.Warnf("responses stream: upstream closed without a terminal event (model=%s): counts=%v last=%v tail=%q", t.model, t.seenTypes, t.lastTypes, truncateForLog(t.buffer, 160))
+	// Count the leftover too: a stream that ended mid-block still tells us which
+	// events arrived, and that is the difference between an upstream that said
+	// nothing and one whose last block simply never got its blank line.
+	t.rememberTypes(t.buffer)
+	log.Warnf("responses stream: upstream closed without a terminal event (model=%s): counts=%v last=%v buffered=%d bytes=%d tail=%q",
+		t.model, t.seenTypes, t.lastTypes, len(t.buffer), bytes.Count(t.buffer, []byte("\n\n")), truncateForLog(t.buffer, 120))
 	return newResponsesStreamIncompleteError()
 }
 

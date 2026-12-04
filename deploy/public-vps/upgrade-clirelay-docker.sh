@@ -85,7 +85,9 @@ rm -rf "$work" "/root/CLIProxyAPI.${SHA}"
 
 cp .env "/root/.env.bak-$(date -u +%Y%m%dT%H%M%SZ)"
 sed -i "s|^CLI_PROXY_IMAGE=.*|CLI_PROXY_IMAGE=${TAG}|" .env
-docker compose --env-file .env up -d --force-recreate cli-proxy-api >/dev/null
+# --no-deps: this node reads its database over the shared tunnel, and the local
+# postgres service must not be resurrected by a dependency start.
+docker compose --env-file .env up -d --no-deps --force-recreate cli-proxy-api >/dev/null
 
 # Wait for the node to answer, then confirm the version actually switched.
 for _ in $(seq 1 60); do
@@ -97,7 +99,9 @@ echo "running version: ${RUNNING:-<unknown>}"
 if ! printf '%s' "${RUNNING:-}" | grep -q "$SHA"; then
   echo "version check failed; rolling back to ${PREV_IMAGE}" >&2
   sed -i "s|^CLI_PROXY_IMAGE=.*|CLI_PROXY_IMAGE=${PREV_IMAGE}|" .env
-  docker compose --env-file .env up -d --force-recreate cli-proxy-api >/dev/null
+  # --no-deps: this node reads its database over the shared tunnel, and the local
+# postgres service must not be resurrected by a dependency start.
+docker compose --env-file .env up -d --no-deps --force-recreate cli-proxy-api >/dev/null
   exit 1
 fi
 echo "ok: ${TAG}"

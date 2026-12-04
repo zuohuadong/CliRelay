@@ -295,3 +295,90 @@ func TestDevinStripsRememberedDescriptionsUpFront(t *testing.T) {
 		t.Fatalf("second turn attempts = %d, want 1: the remembered refusal must skip the probe", attempts)
 	}
 }
+
+// TestDevinStreamRetriesEmptyFirstAttempt pins what the upstream does when the
+// plan drops a request: HTTP 200 and then an immediately closed stream. That is
+// not an answer, so the executor re-asks once instead of forwarding a reply that
+// never completes (which the client reports as response_stream_incomplete).
+func TestDevinStreamRetriesEmptyFirstAttempt(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	attempts := 0
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		if attempts == 1 {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+				Body:       io.NopCloser(bytes.NewReader(nil)),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(devinTextFrame(t, "po")),
+		}, nil
+	}))
+
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+	result, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), devinRequestWithTool(true), opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var content strings.Builder
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error: %v", chunk.Err)
+		}
+		content.WriteString(gjson.GetBytes(chunk.Payload, "choices.0.delta.content").String())
+	}
+	if attempts != 2 {
+		t.Fatalf("upstream attempts = %d, want 2", attempts)
+	}
+	if got := content.String(); got != "po" {
+		t.Fatalf("streamed content = %q", got)
+	}
+}
+
+// TestDevinStreamEmptyStreamSurfacesAnError pins the other half: when the retry
+// is empty too, the client must be told the upstream dropped the request instead
+// of receiving a reply that silently never completes.
+func TestDevinStreamEmptyStreamSurfacesAnError(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	attempts := 0
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       io.NopCloser(bytes.NewReader(nil)),
+		}, nil
+	}))
+
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+	result, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), devinRequestWithTool(true), opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var streamErr error
+	payloads := 0
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			streamErr = chunk.Err
+			continue
+		}
+		payloads++
+	}
+	if streamErr == nil {
+		t.Fatalf("empty stream produced no error (payloads = %d)", payloads)
+	}
+	var status statusErr
+	if !errors.As(streamErr, &status) || status.code != http.StatusBadGateway {
+		t.Fatalf("stream error = %v, want a 502 upstream error", streamErr)
+	}
+	if payloads != 0 {
+		t.Fatalf("payloads = %d, want none: an empty stream has nothing to say", payloads)
+	}
+	if attempts != 2 {
+		t.Fatalf("upstream attempts = %d, want 2 (one retry)", attempts)
+	}
+}

@@ -2,8 +2,10 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	log "github.com/sirupsen/logrus"
@@ -347,9 +349,62 @@ func (s selectorService) pickLocked(
 	// disabled, or at its concurrency limit. The request is answered 503 (see
 	// handlers.statusForUnclassifiedError), and the model belongs in the log so
 	// the operator can see which pool is empty instead of reading "no auth".
-	log.Warnf("auth: no selectable credential for model %s; every serving credential is cooling down, disabled or saturated",
-		scope.modelKey)
+	log.Warnf("auth: no selectable credential for model %s; every serving credential is cooling down, disabled or saturated (%s)",
+		scope.modelKey, s.describeParkedCandidates(scope, tried))
 	return nil, "", &Error{Code: "auth_not_found", Message: "no auth available"}
+}
+
+// describeParkedCandidates names why each credential the manager holds was not
+// selectable. The generic line cannot be told apart from a model parked by its
+// own state, a saturated account, or a credential-level cooldown, and the answer
+// decides what an operator does next: wait, raise a limit, or clear a cooldown.
+func (s selectorService) describeParkedCandidates(scope selectionScope, tried map[string]struct{}) string {
+	now := time.Now()
+	parts := make([]string, 0, 8)
+	for _, candidate := range s.manager.auths {
+		if candidate == nil {
+			continue
+		}
+		label := candidate.ID
+		if i := strings.LastIndex(label, "/"); i >= 0 {
+			label = label[i+1:]
+		}
+		if candidate.Disabled || candidate.Status == StatusDisabled {
+			parts = append(parts, label+"=disabled")
+			continue
+		}
+		block := authBlockForModel(candidate, scope.modelKey, now)
+		if !block.blocked {
+			if _, used := tried[candidate.ID]; used {
+				parts = append(parts, label+"=tried")
+			} else {
+				parts = append(parts, label+"=eligible-but-not-picked")
+			}
+			continue
+		}
+		reason := "unavailable"
+		switch block.reason {
+		case blockReasonCooldown:
+			reason = "cooldown"
+		case blockReasonDisabled:
+			reason = "model-disabled"
+		}
+		detail := reason
+		if !block.next.IsZero() {
+			detail += " until " + block.next.Format(time.RFC3339)
+		}
+		if block.lastErr != nil {
+			detail += fmt.Sprintf(" http=%d code=%s", block.lastErr.HTTPStatus, block.lastErr.Code)
+		}
+		parts = append(parts, label+"="+detail)
+		if len(parts) >= 8 {
+			break
+		}
+	}
+	if len(parts) == 0 {
+		return "no credentials in scope"
+	}
+	return strings.Join(parts, ", ")
 }
 
 // withSelectionCapabilities keeps scheduling and retry planning on the same

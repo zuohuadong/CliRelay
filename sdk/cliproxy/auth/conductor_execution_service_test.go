@@ -484,6 +484,15 @@ func TestManagerExecuteStream_ResponsesIncompleteDoesNotCooldownModel(t *testing
 	if blocked {
 		t.Fatalf("isAuthBlockedForModel() blocked reason=%v next=%v, want available", reason, next)
 	}
+	// The account must not keep a standing error status either: a stream cut short
+	// is not a verdict on the credential, and leaving StatusError behind read as a
+	// permanent failure to the console and to the cooling-release paths.
+	if updated.Status == StatusError {
+		t.Fatalf("auth status = %v, want the account left usable after an incomplete stream", updated.Status)
+	}
+	if state.Status == StatusError {
+		t.Fatalf("model status = %v, want the model left selectable", state.Status)
+	}
 
 	stream, err = manager.ExecuteStream(context.Background(), []string{"codex"}, cliproxyexecutor.Request{
 		Model: "gpt-5-codex",

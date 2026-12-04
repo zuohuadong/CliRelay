@@ -279,9 +279,18 @@ func (s cooldownService) applyModelFailureLocked(auth *Auth, result Result, now 
 		auth.StatusMessage = result.Error.Message
 	}
 	if isResponseStreamIncompleteError(result.Error) {
+		// An upstream that cuts a reply short is not a verdict on the credential:
+		// the reply may simply have hit a length or content limit, and the next
+		// request may well succeed. Park the model for no time at all and leave the
+		// error on record for the console -- but do not leave the account marked
+		// StatusError, which reads as a standing error and took the last credential
+		// for the model out of selection until someone cleared it by hand.
 		state.Unavailable = false
 		state.NextRetryAfter = time.Time{}
-		auth.Status = StatusError
+		state.Status = StatusActive
+		if auth.Status == StatusError {
+			auth.Status = StatusActive
+		}
 		auth.UpdatedAt = now
 		updateAggregatedAvailability(auth, now)
 		return

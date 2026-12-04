@@ -696,6 +696,10 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// cannot see.
 		emitted := false
 		reopens := 0
+		// Counters for the drop that produced nothing: the shape of what did
+		// arrive is the only way to tell a thinking-only answer from a frame we
+		// cannot decode.
+		var textBytes, thinkingBytes, stops, tools, undecodable int
 		for {
 			for {
 				flag, payload, errRead := nextFrame()
@@ -718,9 +722,16 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				}
 				frame, errFrame := parseDevinFrame(payload)
 				if errFrame != nil {
+					undecodable++
 					log.Debugf("devin executor: skipping undecodable frame: %v", errFrame)
 					continue
 				}
+				textBytes += len(frame.ContentText)
+				thinkingBytes += len(frame.ThinkingText)
+				if frame.StopReason != 0 {
+					stops++
+				}
+				tools += len(frame.ToolCallDeltas)
 				if frame.Usage != nil {
 					reporter.publish(execCtx.Context, usageDetailFromDevin(frame.Usage))
 				}
@@ -743,7 +754,8 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				log.Warnf("devin executor: reopening the stream failed: %v", errReopen)
 				break
 			}
-			log.Warnf("devin executor: upstream stream closed without output (frames=%d model=%s); reopened (%d/%d)", frames, upstream.modelUID, reopens+1, devinEmptyStreamReopens)
+			log.Warnf("devin executor: upstream stream closed without output (frames=%d text=%dB thinking=%dB stops=%d tools=%d undecodable=%d model=%s); reopened (%d/%d)",
+				frames, textBytes, thinkingBytes, stops, tools, undecodable, upstream.modelUID, reopens+1, devinEmptyStreamReopens)
 			reopens++
 			pending = nil
 			peekErr = nil

@@ -700,6 +700,11 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// arrive is the only way to tell a thinking-only answer from a frame we
 		// cannot decode.
 		var textBytes, thinkingBytes, stops, tools, undecodable int
+		// sawStop marks a stream the upstream finished on purpose. Such a stream
+		// owes us nothing more: reopening it would repeat an answer that has
+		// already been decided, and if the client still saw nothing the fault is
+		// in what we emitted, not in the upstream's silence.
+		sawStop := false
 		for {
 			for {
 				flag, payload, errRead := nextFrame()
@@ -730,6 +735,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				thinkingBytes += len(frame.ThinkingText)
 				if frame.StopReason != 0 {
 					stops++
+					sawStop = true
 				}
 				tools += len(frame.ToolCallDeltas)
 				if frame.Usage != nil {
@@ -747,7 +753,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					break
 				}
 			}
-			if emitted || reopens >= devinEmptyStreamReopens {
+			if emitted || sawStop || reopens >= devinEmptyStreamReopens {
 				break
 			}
 			if errReopen := e.reopenDevinStream(execCtx, auth, sentBody, req.Payload, &httpResp, &upstream); errReopen != nil {
@@ -766,6 +772,10 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// as a reply that never completes, which the Responses tracker blames on the
 		// credential. Say what happened instead, and do not let it read as a
 		// half-finished completion.
+		if !emitted && sawStop {
+			log.Warnf("devin executor: upstream finished the turn but nothing was emitted to the client (frames=%d text=%dB thinking=%dB tools=%d model=%s)",
+				frames, textBytes, thinkingBytes, tools, upstream.modelUID)
+		}
 		if frames == 0 && !emitted {
 			errEmpty := devinEmptyStreamError(upstream.modelUID)
 			reporter.publishFailure(execCtx.Context)

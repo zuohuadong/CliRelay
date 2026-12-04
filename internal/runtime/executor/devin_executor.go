@@ -275,11 +275,29 @@ func (e *DevinExecutor) openDevinUpstream(execCtx *ExecutionContext, auth *clipr
 // parameter schemas but no prose are accepted. The upstream is validating the
 // wording of the catalog, not the call, so one retry without the descriptions
 // is enough; a second refusal is final and reported as it arrives.
-func (e *DevinExecutor) devinToolDescriptionRetry(err error, sentBody []byte, attempt int) ([]byte, bool) {
-	if attempt > 0 || !devinIsRequestLevelRefusal(err) {
+func (e *DevinExecutor) devinToolDescriptionRetry(err error, sentBody []byte, alreadyRetried bool) ([]byte, bool) {
+	if alreadyRetried || !devinIsRequestLevelRefusal(err) {
 		return nil, false
 	}
 	return devinBodyWithoutToolDescriptions(sentBody)
+}
+
+// devinEmptyStreamRetries bounds how often a stream the upstream closed before
+// any frame is resent. One is not enough: the drops come in bursts, and the
+// client's own backoff then retries the whole turn five times with the same
+// odds. Zero frames were emitted, so nothing the caller saw has to be undone.
+const devinEmptyStreamRetries = 2
+
+// devinRetryPause waits before an empty-stream retry: the upstream has just
+// dropped a connection, so an immediate resend tends to be dropped too.
+func devinRetryPause(ctx context.Context, attempt int) {
+	pause := time.Duration(150*(attempt+1)) * time.Millisecond
+	timer := time.NewTimer(pause)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
 }
 
 // devinIsRequestLevelRefusal reports whether err is the refusal the upstream
@@ -464,7 +482,8 @@ func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		upstream devinUpstreamRequest
 		agg      *devinAggregate
 	)
-	for attempt := 0; ; attempt++ {
+	refusalRetried := false
+	for {
 		resp, built, errSend := e.openDevinUpstream(execCtx, auth, sentBody, req.Payload)
 		if errSend != nil {
 			reporter.trackFailure(execCtx.Context, &errSend)
@@ -481,12 +500,13 @@ func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		}
 		// The upstream rejected the wording of the tool catalog, not the call:
 		// resend once with the descriptions removed.
-		if stripped, ok := e.devinToolDescriptionRetry(errRead, sentBody, attempt); ok {
+		if stripped, ok := e.devinToolDescriptionRetry(errRead, sentBody, refusalRetried); ok {
 			log.Infof("devin executor: retrying without tool descriptions after %v", errRead)
 			// Learn the refusal before the retry so a retry that fails too still
 			// spares every later request the refused round trip.
 			devinRememberRefusedDescriptions(body)
 			sentBody = stripped
+			refusalRetried = true
 			continue
 		}
 		reporter.trackFailure(execCtx.Context, &errRead)
@@ -527,7 +547,9 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		pending  []devinPendingFrame
 		peekErr  error
 	)
-	for attempt := 0; ; attempt++ {
+	refusalRetried := false
+	emptyRetries := 0
+	for {
 		resp, built, errSend := e.openDevinUpstream(execCtx, auth, sentBody, req.Payload)
 		if errSend != nil {
 			reporter.trackFailure(execCtx.Context, &errSend)
@@ -539,13 +561,17 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			// The upstream accepted the request and then closed the connection
 			// before the first frame. Forwarded as it is, that reaches the client
 			// as a reply that opens and never completes, and the empty stream is
-			// then blamed on the credential. Retry once instead.
-			if attempt == 0 && devinStreamClosedEmpty(errPeek) {
-				log.Infof("devin executor: retrying stream after the upstream closed before the first frame: %v", errPeek)
+			// then blamed on the credential. The drops come in bursts, so allow
+			// more than one resend; nothing has been emitted yet, so nothing the
+			// caller saw has to be taken back.
+			if emptyRetries < devinEmptyStreamRetries && devinStreamClosedEmpty(errPeek) {
+				emptyRetries++
+				log.Infof("devin executor: retrying stream after the upstream closed before the first frame (%d/%d): %v", emptyRetries, devinEmptyStreamRetries, errPeek)
 				if errClose := httpResp.Body.Close(); errClose != nil {
 					log.Errorf("devin executor: close response body: %v", errClose)
 				}
 				pending = nil
+				devinRetryPause(execCtx.Context, emptyRetries)
 				continue
 			}
 			peekErr = errPeek
@@ -559,7 +585,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		if errUpstream == nil {
 			break
 		}
-		stripped, ok := e.devinToolDescriptionRetry(errUpstream, sentBody, attempt)
+		stripped, ok := e.devinToolDescriptionRetry(errUpstream, sentBody, refusalRetried)
 		if !ok {
 			if errClose := httpResp.Body.Close(); errClose != nil {
 				log.Errorf("devin executor: close response body: %v", errClose)
@@ -576,6 +602,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			log.Errorf("devin executor: close response body: %v", errClose)
 		}
 		sentBody = stripped
+		refusalRetried = true
 		pending = nil
 	}
 

@@ -378,7 +378,95 @@ func TestDevinStreamEmptyStreamSurfacesAnError(t *testing.T) {
 	if payloads != 0 {
 		t.Fatalf("payloads = %d, want none: an empty stream has nothing to say", payloads)
 	}
-	if attempts != 2 {
-		t.Fatalf("upstream attempts = %d, want 2 (one retry)", attempts)
+	if want := devinEmptyStreamRetries + 1; attempts != want {
+		t.Fatalf("upstream attempts = %d, want %d (one send plus the retry budget)", attempts, want)
+	}
+}
+
+// devinEmptyBody is the response the upstream sends when it drops the request:
+// HTTP 200 with an empty body, which the frame reader reports as EOF.
+func devinEmptyBody() io.ReadCloser { return io.NopCloser(bytes.NewReader(nil)) }
+
+// TestDevinRetriesEmptyStreamAfterARefusalRetry covers the case the two budgets
+// exist for: the catalog was refused, the retried stream then died before a
+// frame, and the empty stream still has to be resent. Sharing one counter made
+// the second failure final.
+func TestDevinRetriesEmptyStreamAfterARefusalRetry(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	attempts := 0
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		switch attempts {
+		case 1:
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+				Body:       io.NopCloser(bytes.NewReader(devinRefusalFrame("permission_denied", "Unable to process request due to an MCP configuration issue."))),
+			}, nil
+		case 2:
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+				Body:       devinEmptyBody(),
+			}, nil
+		default:
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+				Body:       devinFrameReader(devinTextFrame(t, "po")),
+			}, nil
+		}
+	}))
+
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+	result, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), devinRequestWithTool(true), opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var content strings.Builder
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error: %v", chunk.Err)
+		}
+		content.WriteString(gjson.GetBytes(chunk.Payload, "choices.0.delta.content").String())
+	}
+	if attempts != 3 {
+		t.Fatalf("upstream attempts = %d, want 3", attempts)
+	}
+	if got := content.String(); got != "po" {
+		t.Fatalf("streamed content = %q", got)
+	}
+}
+
+// TestDevinEmptyStreamRetriesAreBounded keeps a permanently dropping upstream
+// from being resent forever.
+func TestDevinEmptyStreamRetriesAreBounded(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	attempts := 0
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinEmptyBody(),
+		}, nil
+	}))
+
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+	result, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), devinRequestWithTool(true), opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var streamErr error
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			streamErr = chunk.Err
+		}
+	}
+	if streamErr == nil {
+		t.Fatal("expected the empty stream to surface once the retries are spent")
+	}
+	if want := devinEmptyStreamRetries + 1; attempts != want {
+		t.Fatalf("upstream attempts = %d, want %d", attempts, want)
 	}
 }

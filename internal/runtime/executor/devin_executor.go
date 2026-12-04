@@ -748,12 +748,15 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				if chunk != nil {
 					lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, chunk, &param)
 					for i := range lines {
+						// Every line is forwarded, empty ones included: the blank
+						// line is the SSE block separator, and dropping it makes the
+						// client's stream unparseable.
 						if len(strings.TrimSpace(lines[i])) == 0 {
 							emptyLines++
-							continue
+						} else {
+							emitted = true
 						}
 						out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
-						emitted = true
 					}
 				}
 				if done {

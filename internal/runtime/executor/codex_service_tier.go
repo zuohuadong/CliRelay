@@ -18,6 +18,14 @@ import (
 // in Codex Desktop and Codex CLI reaches the upstream ("fast" is the client's
 // spelling of "priority"). Accounts that must stay off priority set "drop".
 func applyCodexServiceTierPolicy(body []byte, originalClientPayload []byte, auth *cliproxyauth.Auth) []byte {
+	return applyCodexServiceTierPolicyWithGateway(body, originalClientPayload, auth, "")
+}
+
+// applyCodexServiceTierPolicyWithGateway is applyCodexServiceTierPolicy with the
+// gateway-wide default (config codex-service-tier) used for accounts that set no
+// policy of their own. An operator can therefore pin Fast for every account and
+// ignore whatever the client sends.
+func applyCodexServiceTierPolicyWithGateway(body []byte, originalClientPayload []byte, auth *cliproxyauth.Auth, gatewayDefault string) []byte {
 	if len(body) == 0 {
 		return body
 	}
@@ -41,6 +49,10 @@ func applyCodexServiceTierPolicy(body []byte, originalClientPayload []byte, auth
 				}
 			}
 		}
+	}
+
+	if tierPolicy == "" || tierPolicy == "auto" || tierPolicy == "default" || tierPolicy == "inherit" {
+		tierPolicy = strings.TrimSpace(strings.ToLower(gatewayDefault))
 	}
 
 	switch tierPolicy {

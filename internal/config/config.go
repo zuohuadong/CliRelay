@@ -185,6 +185,11 @@ type Config struct {
 	// is the only thing that knows what the account may actually call.
 	CodexImageBaseModel string `yaml:"codex-image-base-model,omitempty" json:"codex-image-base-model,omitempty"`
 
+	// CodexServiceTier is the gateway-wide speed tier for Codex OAuth turns:
+	// "priority" (Fast), "ultrafast", "pass" (follow the client), or "drop".
+	// A per-account codex_service_tier overrides it; empty follows the client.
+	CodexServiceTier string `yaml:"codex-service-tier,omitempty" json:"codex-service-tier,omitempty"`
+
 	// CodexRequestZstd controls whether POST /responses bodies sent to the ChatGPT
 	// Codex backend are zstd-compressed, as the official Codex client does. Nil
 	// means on; set false to send plain JSON. See CodexRequestZstdEnabled.

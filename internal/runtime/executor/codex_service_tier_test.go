@@ -103,3 +103,38 @@ func TestApplyCodexServiceTierPolicy(t *testing.T) {
 		}
 	})
 }
+
+func TestApplyCodexServiceTierPolicyGatewayDefault(t *testing.T) {
+	body := []byte(`{"model":"gpt-6.1-terra","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`)
+	client := []byte(`{"model":"gpt-6.1-terra","service_tier":"flex","input":[]}`)
+
+	t.Run("gateway pins priority over the client", func(t *testing.T) {
+		out := applyCodexServiceTierPolicyWithGateway(body, client, nil, "priority")
+		if got := gjson.GetBytes(out, "service_tier").String(); got != "priority" {
+			t.Fatalf("service_tier = %q, want priority", got)
+		}
+	})
+
+	t.Run("gateway leaves the client alone when unset", func(t *testing.T) {
+		out := applyCodexServiceTierPolicyWithGateway(body, []byte(`{"service_tier":"fast"}`), nil, "")
+		if got := gjson.GetBytes(out, "service_tier").String(); got != "priority" {
+			t.Fatalf("service_tier = %q, want the client's fast as priority", got)
+		}
+	})
+
+	t.Run("account policy beats the gateway", func(t *testing.T) {
+		auth := &cliproxyauth.Auth{Metadata: map[string]any{"codex_service_tier": "drop"}}
+		out := applyCodexServiceTierPolicyWithGateway(body, client, auth, "ultrafast")
+		if gjson.GetBytes(out, "service_tier").Exists() {
+			t.Fatalf("expected the account's drop to win, got %s", gjson.GetBytes(out, "service_tier").Raw)
+		}
+	})
+
+	t.Run("account inherited means the gateway decides", func(t *testing.T) {
+		auth := &cliproxyauth.Auth{Metadata: map[string]any{"codex_service_tier": "inherit"}}
+		out := applyCodexServiceTierPolicyWithGateway(body, client, auth, "ultrafast")
+		if got := gjson.GetBytes(out, "service_tier").String(); got != "ultrafast" {
+			t.Fatalf("service_tier = %q, want ultrafast", got)
+		}
+	})
+}

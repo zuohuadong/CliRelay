@@ -169,7 +169,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	})
 	body = maybeEnsureCodexImageGenerationTool(body, auth, execCtx.BaseModel, codexAdmissionHeadersFromContext(execCtx.Context), edits)
 	body = applyCodexConvergenceClientMetadata(body, convergedIDs)
-	body = applyCodexServiceTierPolicy(body, execCtx.Request.Payload, auth)
+	body = applyCodexServiceTierPolicyWithGateway(body, execCtx.Request.Payload, auth, e.cfg.CodexServiceTier)
 
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
 	httpReq, sentBody, err := e.cacheRequest(execCtx.Context, auth, execCtx.SourceFormat, url, req, body, execCtx.Options)
@@ -417,7 +417,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	body = ensureTranslatedCodexModel(body, execCtx.BaseModel)
 	body = maybeEnsureCodexImageGenerationTool(body, auth, execCtx.BaseModel, codexAdmissionHeadersFromContext(execCtx.Context), edits)
 	body = applyCodexConvergenceClientMetadata(body, convergedIDs)
-	body = applyCodexServiceTierPolicy(body, execCtx.Request.Payload, auth)
+	body = applyCodexServiceTierPolicyWithGateway(body, execCtx.Request.Payload, auth, e.cfg.CodexServiceTier)
 
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
 	httpReq, sentBody, err := e.cacheRequest(execCtx.Context, auth, execCtx.SourceFormat, url, req, body, execCtx.Options)

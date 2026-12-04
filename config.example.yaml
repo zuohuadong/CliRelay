@@ -442,6 +442,13 @@ codex:
 # only to pin a specific carrier, e.g. to control cost.
 # codex-image-base-model: "gpt-5.5"
 
+# Speed tier for Codex OAuth turns: "priority" (Fast), "ultrafast", "pass"
+# (follow the client), or "drop". Unset follows the client, so the Fast switch in
+# Codex Desktop / Codex CLI reaches the upstream. A per-account
+# codex_service_tier overrides this. The ChatGPT backend only accepts priority
+# and ultrafast; flex / auto / scale are dropped rather than forwarded.
+# codex-service-tier: "priority"
+
 # Compress the request body of Codex OAuth (ChatGPT account) POST /responses calls
 # with zstd, as the official Codex client does. On by default. It only applies to
 # chatgpt.com; API-key accounts, custom base URLs, /responses/compact and

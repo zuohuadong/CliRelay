@@ -780,18 +780,23 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		}
 		// A tool-call turn ends without a textual stop frame: flush what the
 		// deltas accumulated so the client sees the calls it must run.
+		flushedCalls := toolAccumulator.calls()
 		if tail := toolAccumulator.flushChunk(upstream.modelUID); tail != nil {
 			lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, tail, &param)
+			nonEmpty := 0
 			for i := range lines {
 				out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
-				emitted = true
+				if len(strings.TrimSpace(lines[i])) > 0 {
+					nonEmpty++
+					emitted = true
+				}
 			}
-			if len(lines) == 0 {
+			if nonEmpty == 0 {
 				// The upstream handed us a finished tool call and the translator
 				// had nothing to say about it: the client gets a stream with no
 				// events and blames the credential.
-				log.Warnf("devin executor: flushed %d tool call(s) but translated no events (format=%s model=%s tools=%v)",
-					len(toolAccumulator.calls()), execCtx.SourceFormat.String(), req.Model, devinToolNames(tail))
+				log.Warnf("devin executor: flushed %d tool call(s) %v but translated %d event(s), %d non-empty (format=%s model=%s)",
+					len(flushedCalls), devinCallNames(flushedCalls), len(lines), nonEmpty, execCtx.SourceFormat.String(), req.Model)
 			}
 		}
 		lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, []byte("[DONE]"), &param)
@@ -1035,6 +1040,15 @@ func (f devinFrame) geminiStreamChunk(model string, accumulator *devinToolAccumu
 	}
 	done := f.StopReason != 0 && f.StopReason != 10
 	return encoded, done
+}
+
+// devinCallNames lists the tool names of the calls a turn asked for.
+func devinCallNames(calls []devinToolCall) []string {
+	names := make([]string, 0, len(calls))
+	for _, call := range calls {
+		names = append(names, call.Name)
+	}
+	return names
 }
 
 // devinUsageMap renders usage in the Gemini field names the translators read.

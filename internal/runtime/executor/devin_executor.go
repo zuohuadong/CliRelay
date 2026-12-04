@@ -338,6 +338,12 @@ var (
 	devinRefusedDescriptionsMu  sync.Mutex
 	devinRefusedDescriptions    = map[string]struct{}{}
 	devinRefusedDescriptionsMax = 256
+	// devinRefusesDescriptions records that this upstream objects to tool prose
+	// at all, not to one phrasing of it. Codex's catalog changes shape as MCP
+	// tools come and go, so remembering the refused sentences alone left every
+	// catalog that added a tool paying the refusal again; once the upstream has
+	// refused any prose, the prose is dropped before the first send.
+	devinRefusesDescriptions bool
 )
 
 // devinToolDescriptionTexts lists the non-empty descriptions of the function
@@ -382,6 +388,7 @@ func devinRememberRefusedDescriptions(body []byte) {
 	}
 	devinRefusedDescriptionsMu.Lock()
 	defer devinRefusedDescriptionsMu.Unlock()
+	devinRefusesDescriptions = true
 	if len(devinRefusedDescriptions) >= devinRefusedDescriptionsMax {
 		return
 	}
@@ -390,31 +397,35 @@ func devinRememberRefusedDescriptions(body []byte) {
 	}
 }
 
-// devinFormatBody drops the descriptions the upstream has already refused and
-// reports whether anything was removed. It is the cheap path: the catalog is
-// sent whole until the upstream objects once.
+// devinFormatBody drops the tool prose once the upstream has shown it objects to
+// it, and reports whether anything was removed. It is the cheap path: the
+// catalog is sent whole until the upstream refuses one.
 func devinFormatBody(body []byte) ([]byte, bool) {
 	root, ok := devinDecodeBody(body)
 	if !ok {
 		return body, false
 	}
 	devinRefusedDescriptionsMu.Lock()
-	known := len(devinRefusedDescriptions) > 0
-	if known {
-		removedAny := false
-		for _, declaration := range devinFunctionDeclarations(root) {
-			description, _ := declaration["description"].(string)
-			if _, refused := devinRefusedDescriptions[description]; refused {
-				delete(declaration, "description")
-				removedAny = true
-			}
-		}
+	refusesAll := devinRefusesDescriptions
+	if !refusesAll && len(devinRefusedDescriptions) == 0 {
 		devinRefusedDescriptionsMu.Unlock()
-		if !removedAny {
-			return body, false
+		return body, false
+	}
+	removedAny := false
+	for _, declaration := range devinFunctionDeclarations(root) {
+		description, _ := declaration["description"].(string)
+		_, refused := devinRefusedDescriptions[description]
+		if !refusesAll && !refused {
+			continue
 		}
-	} else {
-		devinRefusedDescriptionsMu.Unlock()
+		if strings.TrimSpace(description) == "" {
+			continue
+		}
+		delete(declaration, "description")
+		removedAny = true
+	}
+	devinRefusedDescriptionsMu.Unlock()
+	if !removedAny {
 		return body, false
 	}
 	encoded, err := json.Marshal(root)

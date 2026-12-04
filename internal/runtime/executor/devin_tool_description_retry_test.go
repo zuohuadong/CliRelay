@@ -78,10 +78,12 @@ func resetDevinRefusedDescriptions(t *testing.T) {
 	t.Helper()
 	devinRefusedDescriptionsMu.Lock()
 	devinRefusedDescriptions = map[string]struct{}{}
+	devinRefusesDescriptions = false
 	devinRefusedDescriptionsMu.Unlock()
 	t.Cleanup(func() {
 		devinRefusedDescriptionsMu.Lock()
 		devinRefusedDescriptions = map[string]struct{}{}
+		devinRefusesDescriptions = false
 		devinRefusedDescriptionsMu.Unlock()
 	})
 }
@@ -530,5 +532,26 @@ func TestDevinStreamSecondTurnSkipsTheRefusal(t *testing.T) {
 	drain(second)
 	if attempts != 1 || refusals != 0 {
 		t.Fatalf("second turn attempts=%d refusals=%d, want 1/0: the cache must skip the refused round trip", attempts, refusals)
+	}
+}
+
+// TestDevinStripsNewProseAfterAnyRefusal pins what a changing catalog taught us:
+// Codex's tool set grows and shrinks as MCP servers come and go, so remembering
+// only the refused sentences made every new tool's prose pay the refusal again.
+// Once the upstream has refused any prose, none is sent.
+func TestDevinStripsNewProseAfterAnyRefusal(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	devinRememberRefusedDescriptions([]byte(`{"tools":[{"functionDeclarations":[{"name":"exec_command","description":"Runs a command in a PTY."}]}]}`))
+
+	body := []byte(`{"tools":[{"functionDeclarations":[{"name":"exec_command","description":"Runs a command in a PTY."},{"name":"write_stdin","description":"Writes to an open session."}]}]}`)
+	stripped, ok := devinFormatBody(body)
+	if !ok {
+		t.Fatal("expected the fresh prose to be stripped once prose is refused")
+	}
+	if strings.Contains(string(stripped), "open session") || strings.Contains(string(stripped), "PTY") {
+		t.Fatalf("prose survived: %s", stripped)
+	}
+	if !strings.Contains(string(stripped), "write_stdin") {
+		t.Fatalf("the new tool was dropped instead of its prose: %s", stripped)
 	}
 }

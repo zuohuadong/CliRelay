@@ -839,6 +839,12 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					emitted = true
 				}
 			}
+			if nonEmpty > 0 {
+				// The flushed chunk carries finishReason STOP, so the reply is
+				// already closed: closing it again would send a second terminal
+				// event for the same turn.
+				sawStop = true
+			}
 			if nonEmpty == 0 {
 				// The upstream handed us a finished tool call and the translator
 				// had nothing to say about it: the client gets a stream with no

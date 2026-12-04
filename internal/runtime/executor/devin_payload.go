@@ -190,12 +190,20 @@ func geminiToolsToDevin(body []byte) []devinTool {
 }
 
 // devinSessionID derives the session id (field 15.1) and the prompt-cache key
-// (field 16) from the credential and the conversation's first user turn.
+// (field 16) from the credential, the conversation's first user turn and the
+// tool catalog.
 //
 // A gateway is stateless between requests, so the id has to be derived rather
 // than remembered: two requests that start from the same conversation keep
 // hitting the same upstream cache entry, and two different conversations never
 // share one.
+//
+// The tools belong in the seed because the upstream pins a session's catalog:
+// continuing a session whose tool set changed is refused with "Unable to
+// process request due to an MCP configuration issue." (400), which reads as a
+// broken credential and used to park the account. Two conversations that open
+// with the same words — "hi", a fixed preamble, a regenerated turn — but carry
+// different tools are different sessions, and now get different ids.
 func devinSessionID(authID string, body []byte) string {
 	var seed strings.Builder
 	seed.WriteString(strings.TrimSpace(authID))
@@ -212,6 +220,8 @@ func devinSessionID(authID string, body []byte) string {
 	}
 	seed.WriteString("\x00")
 	seed.WriteString(firstUser)
+	seed.WriteString("\x00")
+	seed.WriteString(strings.TrimSpace(gjson.GetBytes(body, "tools").Raw))
 
 	sum := sha1.Sum([]byte(seed.String()))
 	raw := sum[:16]

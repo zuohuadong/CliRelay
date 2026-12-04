@@ -423,3 +423,29 @@ func TestDevinQuotaPeriodDetection(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The upstream pins a session's tool catalog: continuing a session whose tools
+// changed is refused with "Unable to process request due to an MCP configuration
+// issue." Two conversations that open with the same words but carry different
+// tools are therefore different sessions, not continuation and not a retry.
+func TestDevinSessionIDSeparatesToolCatalogs(t *testing.T) {
+	base := func(tools string) []byte {
+		return []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]` + tools + `}`)
+	}
+	toolA := `,"tools":[{"functionDeclarations":[{"name":"exec_command","description":"Runs a command in a PTY, returning output or a session ID for ongoing interactions."}]}]`
+	toolB := `,"tools":[{"functionDeclarations":[{"name":"exec_command","description":"Runs a command"}]}]`
+
+	idA := devinSessionID("auth-1", base(toolA))
+	idARepeat := devinSessionID("auth-1", base(toolA))
+	idB := devinSessionID("auth-1", base(toolB))
+	idNone := devinSessionID("auth-1", base(""))
+
+	if idA != idARepeat {
+		t.Fatalf("same conversation and tools must keep one session: %q vs %q", idA, idARepeat)
+	}
+	for name, other := range map[string]string{"different tools": idB, "no tools": idNone} {
+		if other == idA {
+			t.Fatalf("%s must not reuse the session id %q", name, idA)
+		}
+	}
+}

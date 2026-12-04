@@ -858,3 +858,115 @@ func TestDevinFinishesAReplyThatEndsOnAToolCallStop(t *testing.T) {
 		t.Fatalf("the reply never completed: %q", stream)
 	}
 }
+
+// TestDevinFlushesToolCallsBeforeCompleting pins the ordering that keeps an
+// agent turn alive: a stop frame that arrives with calls waiting must not be
+// turned into a finishing chunk first, or the reply completes and the client
+// ends the task without running them.
+
+// devinOpenTextFrame streams text without ending the turn: a real turn keeps
+// going until the stop frame arrives.
+func devinOpenTextFrame(t *testing.T, text string) []byte {
+	t.Helper()
+	var frame []byte
+	frame = protowire.AppendTag(frame, 3, protowire.BytesType)
+	frame = protowire.AppendString(frame, text)
+	return frame
+}
+func TestDevinFlushesToolCallsBeforeCompleting(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	var callFrame []byte
+	var toolCall []byte
+	toolCall = protowire.AppendTag(toolCall, 1, protowire.BytesType)
+	toolCall = protowire.AppendString(toolCall, "call-1")
+	toolCall = protowire.AppendTag(toolCall, 2, protowire.BytesType)
+	toolCall = protowire.AppendString(toolCall, "echo")
+	toolCall = protowire.AppendTag(toolCall, 3, protowire.BytesType)
+	toolCall = protowire.AppendString(toolCall, `{"text":"hi"}`)
+	callFrame = protowire.AppendTag(callFrame, 6, protowire.BytesType)
+	callFrame = protowire.AppendBytes(callFrame, toolCall)
+	callFrame = protowire.AppendTag(callFrame, 5, protowire.VarintType)
+	callFrame = protowire.AppendVarint(callFrame, 10)
+
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(devinOpenTextFrame(t, "let me check"), callFrame),
+		}, nil
+	}))
+	req := cliproxyexecutor.Request{Model: "swe-2", Payload: []byte(`{"model":"swe-2","stream":true,"input":"ping"}`)}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse,
+		OriginalRequest: []byte(`{"model":"swe-2","stream":true,"tools":[{"type":"function","name":"echo","parameters":{"type":"object"}}]}`)}
+	res, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), req, opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var all strings.Builder
+	for chunk := range res.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error: %v", chunk.Err)
+		}
+		all.Write(chunk.Payload)
+	}
+	stream := all.String()
+	callAt := strings.Index(stream, `"function_call"`)
+	doneAt := strings.Index(stream, "response.completed")
+	if callAt < 0 {
+		t.Fatalf("the tool call never reached the client: %q", stream)
+	}
+	if doneAt < 0 {
+		t.Fatalf("the reply never completed: %q", stream)
+	}
+	if callAt > doneAt {
+		t.Fatalf("the reply completed before the tool call was flushed: %q", stream)
+	}
+}
+
+// TestDevinDeliversAToolCallOnlyTurn covers the shape that made every agent
+// step look like an empty reply: the upstream answered with a tool call and
+// nothing else (text=0B tools=1). The turn is not empty, so the call has to
+// reach the client instead of an "upstream produced nothing" error.
+func TestDevinDeliversAToolCallOnlyTurn(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	var toolCall []byte
+	toolCall = protowire.AppendTag(toolCall, 1, protowire.BytesType)
+	toolCall = protowire.AppendString(toolCall, "call-1")
+	toolCall = protowire.AppendTag(toolCall, 2, protowire.BytesType)
+	toolCall = protowire.AppendString(toolCall, "echo")
+	toolCall = protowire.AppendTag(toolCall, 3, protowire.BytesType)
+	toolCall = protowire.AppendString(toolCall, `{"text":"hi"}`)
+	callFrame := protowire.AppendTag(nil, 6, protowire.BytesType)
+	callFrame = protowire.AppendBytes(callFrame, toolCall)
+	callFrame = protowire.AppendTag(callFrame, 5, protowire.VarintType)
+	callFrame = protowire.AppendVarint(callFrame, 10)
+
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(callFrame),
+		}, nil
+	}))
+	req := cliproxyexecutor.Request{Model: "swe-2", Payload: []byte(`{"model":"swe-2","stream":true,"input":"ping"}`)}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse,
+		OriginalRequest: []byte(`{"model":"swe-2","stream":true,"tools":[{"type":"function","name":"echo","parameters":{"type":"object"}}]}`)}
+	res, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), req, opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var all strings.Builder
+	for chunk := range res.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("a tool-call-only turn was reported as empty: %v", chunk.Err)
+		}
+		all.Write(chunk.Payload)
+	}
+	stream := all.String()
+	if !strings.Contains(stream, `"function_call"`) {
+		t.Fatalf("the tool call never reached the client: %q", stream)
+	}
+	if !strings.Contains(stream, "response.completed") {
+		t.Fatalf("the reply never completed: %q", stream)
+	}
+}

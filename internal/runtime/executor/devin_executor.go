@@ -753,12 +753,16 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					reporter.publish(execCtx.Context, usageDetailFromDevin(frame.Usage))
 				}
 				chunk, done := frame.geminiStreamChunk(upstream.modelUID, &toolAccumulator)
-				if chunk == nil && done && sawContent {
+				if chunk == nil && done && sawContent && len(toolAccumulator.order) == 0 {
 					// The stop frame carries no text of its own, and
 					// geminiStreamChunk answers that with nothing — but the
 					// translator finishes a Responses reply on the chunk that says
 					// finishReason STOP. Without it the client's reply never
 					// completes, no matter how much text arrived before.
+					//
+					// Only when no tool call is waiting: finishing the reply first
+					// would complete the turn before the calls are flushed, and the
+					// client would end the task instead of running them.
 					chunk = devinStopChunk(upstream.modelUID)
 				}
 				if chunk != nil {
@@ -805,6 +809,11 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			// nothing for content the upstream did send.
 			log.Warnf("devin executor: %d translated chunk(s) were empty (frames=%d text=%dB tools=%d format=%s model=%s)",
 				emptyLines, frames, textBytes, tools, execCtx.SourceFormat.String(), upstream.modelUID)
+		}
+		// A tool-call-only turn is content, even though it carries no text: the
+		// client runs the call and the conversation continues.
+		if !sawContent && len(toolAccumulator.order) > 0 {
+			sawContent = true
 		}
 		if !sawContent {
 			// Nothing the client could read came back, and the retries are spent:

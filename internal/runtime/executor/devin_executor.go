@@ -288,6 +288,29 @@ func (e *DevinExecutor) devinToolDescriptionRetry(err error, sentBody []byte, al
 // odds. Zero frames were emitted, so nothing the caller saw has to be undone.
 const devinEmptyStreamRetries = 2
 
+// devinEmptyStreamReopens bounds how often a stream that produced no output at
+// all is reopened mid-flight. The client already holds the response, so this is
+// the only way to hide such a drop; the cap keeps a permanently silent upstream
+// from holding the connection open.
+const devinEmptyStreamReopens = 1
+
+// reopenDevinStream replaces the upstream response of a stream that has produced
+// nothing yet.
+func (e *DevinExecutor) reopenDevinStream(execCtx *ExecutionContext, auth *cliproxyauth.Auth, body, requestPayload []byte, resp **http.Response, upstream *devinUpstreamRequest) error {
+	if resp != nil && *resp != nil && (*resp).Body != nil {
+		if errClose := (*resp).Body.Close(); errClose != nil {
+			log.Errorf("devin executor: close response body: %v", errClose)
+		}
+	}
+	next, built, err := e.openDevinUpstream(execCtx, auth, body, requestPayload)
+	if err != nil {
+		return err
+	}
+	*resp = next
+	*upstream = built
+	return nil
+}
+
 // devinRetryPause waits before an empty-stream retry: the upstream has just
 // dropped a connection, so an immediate resend tends to be dropped too.
 func devinRetryPause(ctx context.Context, attempt int) {
@@ -661,49 +684,73 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			}
 			return readConnectFrame(httpResp.Body)
 		}
+		// A stream the upstream accepts and then abandons before it says anything
+		// is worth another call: the client already has an open SSE response with
+		// no events in it, so a reopened stream reads as a slow start rather than
+		// as a retry. This covers the drops that carry a frame or two of nothing
+		// (a usage notice, a frame we cannot decode), which the peek-time retry
+		// cannot see.
+		emitted := false
+		reopens := 0
 		for {
-			flag, payload, errRead := nextFrame()
-			if errRead != nil {
-				if errors.Is(errRead, io.EOF) || errors.Is(errRead, io.ErrUnexpectedEOF) {
-					break
-				}
-				reporter.publishFailure(execCtx.Context)
-				out <- cliproxyexecutor.StreamChunk{Err: errRead}
-				return
-			}
-			frames++
-			if flag&connectFlagEndStream != 0 {
-				if errUpstream := devinEndStreamError(payload); errUpstream != nil {
+			for {
+				flag, payload, errRead := nextFrame()
+				if errRead != nil {
+					if errors.Is(errRead, io.EOF) || errors.Is(errRead, io.ErrUnexpectedEOF) {
+						break
+					}
 					reporter.publishFailure(execCtx.Context)
-					out <- cliproxyexecutor.StreamChunk{Err: errUpstream}
+					out <- cliproxyexecutor.StreamChunk{Err: errRead}
 					return
 				}
-				break
-			}
-			frame, errFrame := parseDevinFrame(payload)
-			if errFrame != nil {
-				log.Debugf("devin executor: skipping undecodable frame: %v", errFrame)
-				continue
-			}
-			if frame.Usage != nil {
-				reporter.publish(execCtx.Context, usageDetailFromDevin(frame.Usage))
-			}
-			chunk, done := frame.geminiStreamChunk(upstream.modelUID, &toolAccumulator)
-			if chunk != nil {
-				lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, chunk, &param)
-				for i := range lines {
-					out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
+				frames++
+				if flag&connectFlagEndStream != 0 {
+					if errUpstream := devinEndStreamError(payload); errUpstream != nil {
+						reporter.publishFailure(execCtx.Context)
+						out <- cliproxyexecutor.StreamChunk{Err: errUpstream}
+						return
+					}
+					break
+				}
+				frame, errFrame := parseDevinFrame(payload)
+				if errFrame != nil {
+					log.Debugf("devin executor: skipping undecodable frame: %v", errFrame)
+					continue
+				}
+				if frame.Usage != nil {
+					reporter.publish(execCtx.Context, usageDetailFromDevin(frame.Usage))
+				}
+				chunk, done := frame.geminiStreamChunk(upstream.modelUID, &toolAccumulator)
+				if chunk != nil {
+					lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, chunk, &param)
+					for i := range lines {
+						out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
+						emitted = true
+					}
+				}
+				if done {
+					break
 				}
 			}
-			if done {
+			if emitted || reopens >= devinEmptyStreamReopens {
 				break
 			}
+			if errReopen := e.reopenDevinStream(execCtx, auth, sentBody, req.Payload, &httpResp, &upstream); errReopen != nil {
+				log.Warnf("devin executor: reopening the stream failed: %v", errReopen)
+				break
+			}
+			log.Warnf("devin executor: upstream stream closed without output (frames=%d model=%s); reopened (%d/%d)", frames, upstream.modelUID, reopens+1, devinEmptyStreamReopens)
+			reopens++
+			pending = nil
+			peekErr = nil
+			pendingIndex = 0
+			devinRetryPause(execCtx.Context, reopens)
 		}
 		// Nothing came back at all: an opened-then-closed stream reaches the client
 		// as a reply that never completes, which the Responses tracker blames on the
 		// credential. Say what happened instead, and do not let it read as a
 		// half-finished completion.
-		if frames == 0 {
+		if frames == 0 && !emitted {
 			errEmpty := devinEmptyStreamError(upstream.modelUID)
 			reporter.publishFailure(execCtx.Context)
 			out <- cliproxyexecutor.StreamChunk{Err: errEmpty}

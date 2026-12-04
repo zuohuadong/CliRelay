@@ -742,7 +742,11 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				}
 				if frame.StopReason != 0 {
 					stops++
-					sawStop = true
+					// Reason 10 ends a tool-call turn, not the reply: only the
+					// other reasons finish it (see geminiStreamChunk).
+					if frame.StopReason != 10 {
+						sawStop = true
+					}
 				}
 				tools += len(frame.ToolCallDeltas)
 				if frame.Usage != nil {

@@ -822,3 +822,39 @@ func devinStopOnlyFrame(t *testing.T) []byte {
 	frame = protowire.AppendVarint(frame, 2)
 	return frame
 }
+
+// TestDevinFinishesAReplyThatEndsOnAToolCallStop checks the reason-10 stream: a
+// turn that ends with the tool-call stop reason and then EOF still has to
+// finish its Responses reply, or a 290-delta answer reaches the client as a
+// truncated one.
+func TestDevinFinishesAReplyThatEndsOnAToolCallStop(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	var textFrame []byte
+	textFrame = append(textFrame, devinTextFrame(t, "long answer")...)
+	var toolStop []byte
+	toolStop = protowire.AppendTag(toolStop, 5, protowire.VarintType)
+	toolStop = protowire.AppendVarint(toolStop, 10)
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(textFrame, toolStop),
+		}, nil
+	}))
+	req := cliproxyexecutor.Request{Model: "swe-2", Payload: []byte(`{"model":"swe-2","stream":true,"input":"ping"}`)}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
+	res, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), req, opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var all strings.Builder
+	for chunk := range res.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error: %v", chunk.Err)
+		}
+		all.Write(chunk.Payload)
+	}
+	if stream := all.String(); !strings.Contains(stream, "response.completed") {
+		t.Fatalf("the reply never completed: %q", stream)
+	}
+}

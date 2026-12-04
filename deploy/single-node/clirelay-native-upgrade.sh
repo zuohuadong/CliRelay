@@ -19,7 +19,14 @@
 # previous binary under /root/clirelay-backups, and gates on the running
 # process, not on systemd's idea of it.
 #
+# One entry point: the script takes an exclusive lock, refuses to install a
+# build older than the one already serving, and records what it deployed so a
+# stray `cp` into $BIN can be detected (and undone) at the next start
+# (clirelay-binary-guard.sh).
+#
 # usage: clirelay-upgrade <path-to-new-binary> [--expected-version VERSION]
+#                          [--force-downgrade]
+#        clirelay-upgrade --status
 #        clirelay-upgrade --help
 
 set -euo pipefail
@@ -35,6 +42,12 @@ HEALTH_TIMEOUT="${CLIRELAY_HEALTH_TIMEOUT:-90}"
 # candidate, so it is the one place a broken build can stall it.
 PROBE_TIMEOUT="${CLIRELAY_PROBE_TIMEOUT:-10}"
 KEEP_BACKUPS=10
+# Records what this script deployed. The start-time guard reads it to recognise
+# a binary nobody deployed through here.
+STATE_DIR="${CLIRELAY_STATE_DIR:-/var/lib/clirelay}"
+RECORD="${STATE_DIR}/deployed.json"
+RELEASES_DIR="${CLIRELAY_RELEASES_DIR:-/opt/clirelay/releases}"
+LOCK_FILE="${CLIRELAY_LOCK_FILE:-/run/clirelay-upgrade.lock}"
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 die() { log "error: $*" >&2; exit 1; }
@@ -45,6 +58,8 @@ usage() {
 
 candidate=""
 expected_version=""
+force_downgrade=0
+show_status=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 		-h|--help) usage; exit 0 ;;
@@ -54,6 +69,8 @@ while [ $# -gt 0 ]; do
 			shift 2
 			continue
 			;;
+		--force-downgrade) force_downgrade=1; shift ;;
+		--status) show_status=1; shift ;;
 		-*) die "unknown option: $1" ;;
 		*)
 			[ -z "$candidate" ] || die "more than one candidate given"
@@ -63,8 +80,28 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+if [ "$show_status" = "1" ]; then
+	[ -f "$RECORD" ] || { log "no deploy recorded at $RECORD"; exit 1; }
+	cat "$RECORD"
+	recorded_sha="$(sed -n 's/.*"sha256": *"\([^"]*\)".*/\1/p' "$RECORD")"
+	if [ -f "$BIN" ] && [ -n "$recorded_sha" ]; then
+		live_sha="$(sha256sum "$BIN" | cut -d' ' -f1)"
+		if [ "$live_sha" != "$recorded_sha" ]; then
+			log "WARNING: $BIN does not match the recorded deploy (live=${live_sha:0:12} recorded=${recorded_sha:0:12})"
+			exit 1
+		fi
+		log "binary matches the recorded deploy"
+	fi
+	exit 0
+fi
+
 [ -n "$candidate" ] || { usage; exit 2; }
 [ "$(id -u)" = "0" ] || die "must run as root"
+
+# Two deployers racing used to stack backups and restart the unit twice, cutting
+# live streams each time. One upgrade at a time, and the second one says so.
+exec 9>"$LOCK_FILE"
+flock -n 9 || die "another clirelay-upgrade is running (lock: $LOCK_FILE)"
 [ -f "$candidate" ] || die "candidate not found: $candidate"
 [ -x "$candidate" ] || die "candidate is not executable: $candidate"
 
@@ -87,6 +124,16 @@ read_version() {
 		| sed 's/[[:space:]]*$//'
 }
 
+# The build line is "CliRelay Version: V, Commit: C, BuiltAt: TS". The timestamp
+# is what decides which build is newer: two builds of the same commit carry the
+# same version string, and the version token alone says nothing about age.
+read_built_at() {
+	timeout "$PROBE_TIMEOUT" "$1" --version 2>&1 \
+		| sed -n 's/.*BuiltAt: *//p' \
+		| head -n 1 \
+		| sed 's/[[:space:]]*$//'
+}
+
 candidate_version="$(read_version "$candidate" || true)"
 [ -n "$candidate_version" ] || die "candidate does not run or does not report a version: $candidate"
 if [ -n "$expected_version" ] && [ "$candidate_version" != "$expected_version" ]; then
@@ -98,9 +145,25 @@ if [ -x "$BIN" ]; then
 	current_version="$(read_version "$BIN" || true)"
 fi
 
+candidate_built_at="$(read_built_at "$candidate" || true)"
+current_built_at=""
+if [ -x "$BIN" ]; then
+	current_built_at="$(read_built_at "$BIN" || true)"
+fi
+
+# A newer build is what this script deploys. An older one is either a mistake or
+# a second deployer working from a stale tree; both are refused by default,
+# because installing it silently undoes every fix made since.
+if [ "$force_downgrade" = "0" ] && [ -n "$candidate_built_at" ] && [ -n "$current_built_at" ]; then
+	newest="$(printf '%s\n%s\n' "$candidate_built_at" "$current_built_at" | sort | tail -n 1)"
+	if [ "$newest" = "$current_built_at" ] && [ "$candidate_built_at" != "$current_built_at" ]; then
+		die "candidate was built at $candidate_built_at, older than the serving build ($current_built_at); pass --force-downgrade to override"
+	fi
+fi
+
 log "unit=$UNIT port=$PORT bin=$BIN"
-log "current: ${current_version:-<none>}"
-log "candidate: $candidate_version"
+log "current: ${current_version:-<none>} (built ${current_built_at:-<unknown>})"
+log "candidate: $candidate_version (built ${candidate_built_at:-<unknown>})"
 if [ "$candidate_version" = "$current_version" ]; then
 	log "warning: candidate reports the same version as the installed binary"
 fi
@@ -145,6 +208,36 @@ wait_for_health() {
 	return 1
 }
 
+# record_serving_binary writes down exactly what is serving now: its version,
+# build time, and hash, plus a copy of it under the releases directory. The
+# start-time guard reads this to recognise a binary that nobody deployed through
+# here, and to put the recorded build back when it finds one.
+record_serving_binary() {
+	local deployed_sha version built_at commit
+	deployed_sha="$(sha256sum "$BIN" | cut -d' ' -f1)"
+	version="$(read_version "$BIN" || true)"
+	built_at="$(read_built_at "$BIN" || true)"
+	commit="$(printf '%s' "$version" | sed -n 's/^.*-g\([0-9a-f]*\)$/\1/p')"
+	mkdir -p "$STATE_DIR" "$RELEASES_DIR"
+	install -m 0755 -o root -g root "$BIN" "$RELEASES_DIR/cli-proxy-api-$deployed_sha" || true
+	cat >"$RECORD" <<JSON
+{
+  "version": "$version",
+  "commit": "$commit",
+  "built_at": "$built_at",
+  "sha256": "$deployed_sha",
+  "release": "$RELEASES_DIR/cli-proxy-api-$deployed_sha",
+  "installed_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "deployed_by": "clirelay-upgrade"
+}
+JSON
+	log "recorded the deploy in $RECORD ($version)"
+	mapfile -t old_releases < <(ls -1t "$RELEASES_DIR"/cli-proxy-api-* 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)))
+	for old in "${old_releases[@]:-}"; do
+		[ -n "$old" ] && rm -f "$old"
+	done
+}
+
 rollback() {
 	log "rolling back to ${backup}"
 	systemctl stop "$UNIT" || true
@@ -154,6 +247,9 @@ rollback() {
 	while [ "$SECONDS" -lt "$deadline" ]; do
 		if service_running && curl -sS -m 5 -o /dev/null "http://${HOST}/healthz" 2>/dev/null; then
 			log "rolled back; ${current_version:-previous build} is serving again"
+			# The record must describe the build that is actually serving,
+			# or the guard would restore the failed one at the next start.
+			record_serving_binary || true
 			return 0
 		fi
 		sleep 1
@@ -196,6 +292,8 @@ fi
 
 readyz_status="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "http://${HOST}/readyz" 2>/dev/null || true)"
 log "deployed $candidate_version in $((SECONDS - started_at))s; /readyz answered ${readyz_status:-no-answer}"
+
+record_serving_binary
 
 # Keep the last few backups only: a bad run used to leave them all behind.
 mapfile -t old_backups < <(ls -1t "$BACKUP_DIR"/cli-proxy-api.prev-* 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)))

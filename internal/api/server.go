@@ -194,7 +194,17 @@ func (s *Server) Stop(ctx context.Context) error {
 	clusterruntime.Release(s.clusterRuntime)
 	s.clusterRuntime = nil
 	if err != nil {
-		log.Errorf("API server shutdown timed out with %d in-flight request(s)", s.inFlightRequests.Load())
+		// Out of time is not the same failure as a broken listener: the grace
+		// period ended with streams still open, so they were closed. Saying so
+		// (and returning nil) keeps the shutdown log honest -- it used to read
+		// "error stopping API server: failed to shutdown HTTP server", which
+		// looks like the process could not stop when in fact it did.
+		inFlight := s.inFlightRequests.Load()
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			log.Warnf("API server shutdown grace expired with %d in-flight request(s); closing them", inFlight)
+			return nil
+		}
+		log.Errorf("API server shutdown failed with %d in-flight request(s): %v", inFlight, err)
 		return fmt.Errorf("failed to shutdown HTTP server: %v", err)
 	}
 

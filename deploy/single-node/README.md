@@ -12,7 +12,10 @@ uploads them. After a change is merged, root copies them to the host.
 |---|---|---|
 | `clirelay-watchdog.sh` | `/usr/local/bin/clirelay-watchdog.sh` | SIGKILLs the active slot once it has stopped answering HTTP, so `Restart=always` replaces a hung process. A slow slot (one that still answers, even with 503) is left alone. Watches only the slot `/opt/clirelay2/.active-port` names, skips a slot within 180 s of starting, and never starts a unit |
 | `clirelay-watchdog.service` | `/etc/systemd/system/clirelay-watchdog.service` | Runs the watchdog; logs go to `journalctl -u clirelay-watchdog` |
-| `clirelay-native-upgrade.sh` | `/usr/local/bin/clirelay-upgrade` | Replaces the binary of a **single-slot** native unit (`clirelay` on `127.0.0.1:8317`), gated on the new process answering `/healthz` with the version it was asked for, with automatic rollback to the previous binary |
+| `clirelay-native-upgrade.sh` | `/usr/local/bin/clirelay-upgrade` | Replaces the binary of a **single-slot** native unit (`clirelay` on `127.0.0.1:8317`), gated on the new process answering `/healthz` with the version it was asked for, with automatic rollback to the previous binary. Takes an exclusive lock, refuses to install a build older than the one serving, and records what it deployed |
+| `clirelay-binary-guard.sh` | `/usr/local/bin/clirelay-binary-guard` | Runs as `ExecStartPre`: if `/opt/clirelay/cli-proxy-api` is not the binary `clirelay-upgrade` recorded, it puts the recorded build back, so a hand-placed `cp` cannot silently replace a deployed build |
+| `clirelay-guard.conf` | `/etc/systemd/system/clirelay.service.d/guard.conf` | Installs the guard as `ExecStartPre`, non-blocking (`-` prefix: it never stops a start) |
+| `clirelay-binary-guard-test.sh` | — | The guard's contract, runnable anywhere: `bash deploy/single-node/clirelay-binary-guard-test.sh` |
 
 ### Why the upgrade script exists
 
@@ -39,6 +42,39 @@ candidate that prints its build line and then never listens: the health gate
 failed, the previous binary came back and served again. That drill is also how
 the `CLIRELAY_PROBE_TIMEOUT` bound in `read_version` was found — the same
 candidate otherwise blocks the version probe forever.
+
+### One entry point
+
+On 2026-12-04 two deployers worked the same host: one of them copied a build of
+an older commit over `/opt/clirelay/cli-proxy-api` and restarted the unit three
+times in four minutes. The stream fixes deployed an hour earlier were gone from
+the running process, live SSE streams were cut repeatedly (clients show that as
+an answer that stops, resumes and leaves a gap), and nothing in the log said
+which deploy had won.
+
+Three things now hold the entry point:
+
+* **Lock** — `clirelay-upgrade` takes `flock -n` on `/run/clirelay-upgrade.lock`;
+  a second upgrade exits with `another clirelay-upgrade is running` instead of
+  interleaving backups and restarts.
+* **No silent downgrade** — the build line carries `BuiltAt`. A candidate older
+  than the binary already serving is refused (`--force-downgrade` overrides), so
+  working from a stale tree cannot undo a deploy.
+* **Start-time guard** — after a successful deploy the script writes
+  `/var/lib/clirelay/deployed.json` (version, commit, `BuiltAt`, sha256, release
+  copy under `/opt/clirelay/releases/`). The guard compares that hash with the
+  binary on disk at every start and restores the recorded build when they
+  differ. It never blocks a start: an unreadable record, a missing release copy
+  or a release copy that does not match its own hash all leave the binary alone
+  and log why. `/etc/clirelay/allow-unverified-binary` skips the check for the
+  case where the recorded build is the broken one.
+
+`clirelay-upgrade --status` prints the record and fails when the binary on disk
+no longer matches it:
+
+```bash
+clirelay-upgrade --status
+```
 
 ### The stop window on a single slot
 
@@ -147,3 +183,18 @@ systemctl daemon-reload
 systemctl enable --now clirelay-offsite-pull.timer clirelay-pitr-drill.timer
 systemctl start clirelay-pitr-drill   # first drill: pull, restore, replay
 ```
+
+### Where a restart is still visible
+
+Two windows remain, both bounded and both measured on the hk-155 host
+(2026-12-04 15:14):
+
+| Window | Length | Cause |
+|---|---|---|
+| drain | up to `CLIRELAY_SHUTDOWN_GRACE` (20 s here) | in-flight streams are given time to finish; the ones still open at the deadline are closed, and that is now logged as `shutdown grace expired with N in-flight request(s); closing them` instead of an error |
+| startup | ~18 s | the pre-listener database work (connect, usage snapshot, request-log body purge) runs before the listener binds |
+
+A deploy therefore shows ~40 s of 502 at the edge. Removing it needs the old
+process to keep serving until the new one listens on the same port
+(`SO_REUSEPORT`), which is not implemented: the honest options today are
+deploying less often, or accepting the window.

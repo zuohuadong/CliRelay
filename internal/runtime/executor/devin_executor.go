@@ -398,6 +398,12 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 // {"error":{"code":...,"message":...}} — a model the account's plan does not
 // include, for instance. Ignoring the frame yields an empty completion that
 // looks successful, so the message is surfaced as the failure it is.
+//
+// The status it reports decides how much of the account is parked:
+// conductor_cooldown_service.go holds every model of the account back on a
+// 401, while a 4xx it has no rule for parks nothing. The envelope's code is
+// therefore only trusted when the message actually reads as a credential
+// verdict; see devinRequestLevelRefusal.
 func devinEndStreamError(payload []byte) error {
 	trimmed := bytes.TrimSpace(payload)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -428,6 +434,19 @@ func devinEndStreamError(payload []byte) error {
 	case "resource_exhausted":
 		code = http.StatusTooManyRequests
 	}
+	// Codeium reports a request we built wrong (a tool/MCP configuration it
+	// will not accept, an argument it cannot parse) under the same
+	// unauthenticated/permission_denied codes it uses for a dead session
+	// token. Reporting that as a 401 parks every model of the account for 30
+	// minutes, so a single unservable request reads as a dead credential and
+	// the whole account goes dark (observed 2026-12-04: "Unable to process
+	// request due to an MCP configuration issue." held swe-2-1 out of
+	// rotation for half an hour on an account that was otherwise healthy).
+	// Answer as the request error it is; nothing is parked.
+	if code == http.StatusUnauthorized && devinRequestLevelRefusal(message) {
+		code = http.StatusBadRequest
+	}
+
 	if period := devinQuotaPeriod(message); period != "" {
 		log.Warnf("devin executor: %s usage quota exhausted", period)
 	}
@@ -442,6 +461,29 @@ func devinStatusErr(code int, header http.Header, body []byte) error {
 		log.Warnf("devin executor: %s usage quota exhausted", period)
 	}
 	return statusErr{code: code, msg: message, headers: failureHeaders(header)}
+}
+
+// devinRequestLevelRefusal reports whether an end-stream message names a
+// problem with the request we sent rather than a verdict on the credential.
+// The phrases are deliberately narrow: a message that does not match keeps the
+// upstream's credential code, because wrongly clearing a dead key's cooldown is
+// worse than a short outage.
+func devinRequestLevelRefusal(message string) bool {
+	lower := strings.ToLower(message)
+	for _, phrase := range []string{
+		"mcp configuration",
+		"mcp server",
+		"invalid argument",
+		"invalid_argument",
+		"failed precondition",
+		"failed_precondition",
+		"tool schema",
+	} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 // devinQuotaPeriod reports which account-wide quota window a message names.

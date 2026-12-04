@@ -662,3 +662,43 @@ func TestDevinReopensAStreamThatDiedAfterLifecycleEvents(t *testing.T) {
 		t.Fatalf("stream did not complete: %s", content.String())
 	}
 }
+
+// TestDevinReportsATurnThatProducedNothing pins the end of the retry chain: an
+// upstream that keeps answering with a stop frame and no content reaches the
+// client as a retryable bad gateway, not as a stream that silently never
+// completes (which the Responses tracker reports as a truncated reply and the
+// client answers with five identical retries).
+func TestDevinReportsATurnThatProducedNothing(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	attempts := 0
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       io.NopCloser(bytes.NewReader(wrapConnectEnvelopeWithFlagForTest(connectFlagEndStream, nil))),
+		}, nil
+	}))
+	req := cliproxyexecutor.Request{Model: "swe-2", Payload: []byte(`{"model":"swe-2","stream":true,"input":"ping"}`)}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
+	res, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), req, opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var streamErr error
+	for chunk := range res.Chunks {
+		if chunk.Err != nil {
+			streamErr = chunk.Err
+		}
+	}
+	if streamErr == nil {
+		t.Fatal("an empty turn must report itself instead of ending the stream quietly")
+	}
+	var status statusErr
+	if !errors.As(streamErr, &status) || status.code != http.StatusBadGateway {
+		t.Fatalf("stream error = %v, want a retryable 502", streamErr)
+	}
+	if want := devinEmptyStreamReopens + 1; attempts < want {
+		t.Fatalf("upstream attempts = %d, want at least %d", attempts, want)
+	}
+}

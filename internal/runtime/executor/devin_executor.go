@@ -340,13 +340,14 @@ func devinStreamClosedEmpty(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
-// devinEmptyStreamError describes a stream the upstream closed without sending
-// any frame, so the client is told the upstream dropped the request rather than
-// receiving a reply that silently never completes.
+// devinEmptyStreamError describes a turn the upstream finished without any
+// content, so the client is told the upstream produced nothing rather than
+// receiving a stream that silently never completes. It is retryable: the next
+// request usually does answer.
 func devinEmptyStreamError(modelUID string) error {
 	return statusErr{
 		code: http.StatusBadGateway,
-		msg:  fmt.Sprintf("devin: upstream closed the stream before sending any frame for model %s; retry the request", modelUID),
+		msg:  fmt.Sprintf("devin: upstream finished the turn without any content for model %s; retry the request", modelUID),
 	}
 }
 
@@ -705,11 +706,6 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// are not content, so a stream that died after them can still be reopened
 		// without the client losing anything.
 		sawContent := false
-		// sawStop marks a stream the upstream finished on purpose. Such a stream
-		// owes us nothing more: reopening it would repeat an answer that has
-		// already been decided, and if the client still saw nothing the fault is
-		// in what we emitted, not in the upstream's silence.
-		sawStop := false
 		for {
 			for {
 				flag, payload, errRead := nextFrame()
@@ -743,7 +739,6 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				}
 				if frame.StopReason != 0 {
 					stops++
-					sawStop = true
 				}
 				tools += len(frame.ToolCallDeltas)
 				if frame.Usage != nil {
@@ -761,7 +756,11 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					break
 				}
 			}
-			if sawContent || sawStop || reopens >= devinEmptyStreamReopens {
+			// A turn with no content is worth reopening even when the upstream
+			// called it finished: an empty answer reaches the client as a stream
+			// that never completes, and the client spends its whole retry budget
+			// before it can ask again.
+			if sawContent || reopens >= devinEmptyStreamReopens {
 				break
 			}
 			if errReopen := e.reopenDevinStream(execCtx, auth, sentBody, req.Payload, &httpResp, &upstream); errReopen != nil {
@@ -781,7 +780,12 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// as a reply that never completes, which the Responses tracker blames on the
 		// credential. Say what happened instead, and do not let it read as a
 		// half-finished completion.
-		if frames == 0 && !emitted {
+		if !sawContent {
+			// Nothing the client could read came back, and the retries are spent:
+			// say the upstream produced nothing instead of closing a stream that
+			// looks truncated.
+			log.Warnf("devin executor: turn produced no content (frames=%d text=%dB thinking=%dB stops=%d tools=%d undecodable=%d model=%s)",
+				frames, textBytes, thinkingBytes, stops, tools, undecodable, upstream.modelUID)
 			errEmpty := devinEmptyStreamError(upstream.modelUID)
 			reporter.publishFailure(execCtx.Context)
 			out <- cliproxyexecutor.StreamChunk{Err: errEmpty}

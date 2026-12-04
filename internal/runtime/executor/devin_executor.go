@@ -749,6 +749,14 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					reporter.publish(execCtx.Context, usageDetailFromDevin(frame.Usage))
 				}
 				chunk, done := frame.geminiStreamChunk(upstream.modelUID, &toolAccumulator)
+				if chunk == nil && done && sawContent {
+					// The stop frame carries no text of its own, and
+					// geminiStreamChunk answers that with nothing — but the
+					// translator finishes a Responses reply on the chunk that says
+					// finishReason STOP. Without it the client's reply never
+					// completes, no matter how much text arrived before.
+					chunk = devinStopChunk(upstream.modelUID)
+				}
 				if chunk != nil {
 					lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, chunk, &param)
 					for _, payload := range devinSSELines(lines) {
@@ -832,8 +840,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			// reply that is already lost.
 			log.Warnf("devin executor: turn ended without a stop frame after %dB of text (%dB reasoning, %d tool call(s), model=%s); closing it out",
 				textBytes, thinkingBytes, tools, upstream.modelUID)
-			salvage := []byte(`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP","index":0}]}`)
-			for _, payload := range devinSSELines(sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, salvage, &param)) {
+			for _, payload := range devinSSELines(sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, devinStopChunk(upstream.modelUID), &param)) {
 				out <- cliproxyexecutor.StreamChunk{Payload: payload}
 			}
 		}
@@ -1087,6 +1094,12 @@ func devinCallNames(calls []devinToolCall) []string {
 		names = append(names, call.Name)
 	}
 	return names
+}
+
+// devinStopChunk is a Gemini chunk that carries nothing but the stop reason, so
+// the Responses translator finishes the reply it has been streaming.
+func devinStopChunk(model string) []byte {
+	return []byte(`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP","index":0}],"modelVersion":"` + model + `"}`)
 }
 
 // devinSSELines normalizes the lines a translator returns into complete SSE

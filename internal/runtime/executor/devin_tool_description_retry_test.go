@@ -775,3 +775,50 @@ func TestDevinClosesOutATurnTheUpstreamCut(t *testing.T) {
 		t.Fatalf("a cut turn must still be closed out: %q", stream)
 	}
 }
+
+// TestDevinFinishesTheReplyOnAStopFrameWithoutText checks the chunk that
+// finishes a Responses reply: the upstream's stop frame carries no text of its
+// own, so geminiStreamChunk answers it with nothing and the reply never
+// completes however much text arrived before it.
+func TestDevinFinishesTheReplyOnAStopFrameWithoutText(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	var textThenStop []byte
+	textThenStop = append(textThenStop, devinTextFrame(t, "answer")...)
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		// Text, then a stop frame with no parts, then the end of the stream.
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(textThenStop, devinStopOnlyFrame(t)),
+		}, nil
+	}))
+	req := cliproxyexecutor.Request{Model: "swe-2", Payload: []byte(`{"model":"swe-2","stream":true,"input":"ping"}`)}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
+	res, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), req, opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var all strings.Builder
+	for chunk := range res.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error: %v", chunk.Err)
+		}
+		all.Write(chunk.Payload)
+	}
+	stream := all.String()
+	if !strings.Contains(stream, "answer") {
+		t.Fatalf("the text was lost: %q", stream)
+	}
+	if !strings.Contains(stream, "response.completed") {
+		t.Fatalf("the reply never completed: %q", stream)
+	}
+}
+
+// devinStopOnlyFrame is a frame that carries a stop reason and no text.
+func devinStopOnlyFrame(t *testing.T) []byte {
+	t.Helper()
+	var frame []byte
+	frame = protowire.AppendTag(frame, 5, protowire.VarintType)
+	frame = protowire.AppendVarint(frame, 2)
+	return frame
+}

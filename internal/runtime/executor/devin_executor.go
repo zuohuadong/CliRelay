@@ -700,6 +700,11 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// arrive is the only way to tell a thinking-only answer from a frame we
 		// cannot decode.
 		var textBytes, thinkingBytes, stops, tools, undecodable int
+		// sawContent marks a stream that produced something the client can read:
+		// text, reasoning or a tool call. Lifecycle events alone (response.created)
+		// are not content, so a stream that died after them can still be reopened
+		// without the client losing anything.
+		sawContent := false
 		// sawStop marks a stream the upstream finished on purpose. Such a stream
 		// owes us nothing more: reopening it would repeat an answer that has
 		// already been decided, and if the client still saw nothing the fault is
@@ -733,6 +738,9 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				}
 				textBytes += len(frame.ContentText)
 				thinkingBytes += len(frame.ThinkingText)
+				if len(frame.ContentText) > 0 || len(frame.ThinkingText) > 0 || len(frame.ToolCallDeltas) > 0 {
+					sawContent = true
+				}
 				if frame.StopReason != 0 {
 					stops++
 					sawStop = true
@@ -753,15 +761,16 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					break
 				}
 			}
-			if emitted || sawStop || reopens >= devinEmptyStreamReopens {
+			if sawContent || sawStop || reopens >= devinEmptyStreamReopens {
 				break
 			}
 			if errReopen := e.reopenDevinStream(execCtx, auth, sentBody, req.Payload, &httpResp, &upstream); errReopen != nil {
 				log.Warnf("devin executor: reopening the stream failed: %v", errReopen)
 				break
 			}
-			log.Warnf("devin executor: upstream stream closed without output (frames=%d text=%dB thinking=%dB stops=%d tools=%d undecodable=%d model=%s); reopened (%d/%d)",
-				frames, textBytes, thinkingBytes, stops, tools, undecodable, upstream.modelUID, reopens+1, devinEmptyStreamReopens)
+			log.Warnf("devin executor: upstream stream closed without content (frames=%d events=%t text=%dB thinking=%dB stops=%d tools=%d undecodable=%d model=%s); reopened (%d/%d)",
+				frames, emitted,
+				textBytes, thinkingBytes, stops, tools, undecodable, upstream.modelUID, reopens+1, devinEmptyStreamReopens)
 			reopens++
 			pending = nil
 			peekErr = nil

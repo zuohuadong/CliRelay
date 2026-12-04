@@ -602,3 +602,63 @@ func TestDevinReopensAStreamThatProducedNothing(t *testing.T) {
 		t.Fatalf("streamed content = %q", got)
 	}
 }
+
+// TestDevinReopensAStreamThatDiedAfterLifecycleEvents covers the drop that made
+// it to the client as "response_stream_incomplete": the stream opened, the
+// translator emitted response.created, and the upstream closed before any text,
+// reasoning or tool call. Only lifecycle events reached the client, so reopening
+// costs it nothing.
+func TestDevinReopensAStreamThatDiedAfterLifecycleEvents(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	attempts := 0
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		if attempts == 1 {
+			// A frame with neither text nor a stop reason: the upstream started
+			// the turn and dropped the connection.
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+				// One empty data frame, then the end-stream frame: the upstream
+				// started a turn that says nothing.
+				Body: devinFrameReader([]byte{}),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(devinTextFrame(t, "po")),
+		}, nil
+	}))
+
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
+	req := cliproxyexecutor.Request{
+		Model: "swe-2",
+		Payload: []byte(`{"model":"swe-2","stream":true,"input":"ping","tools":[` +
+			`{"type":"function","name":"exec_command",` +
+			`"description":"Runs a command in a PTY, returning output or a session ID for ongoing interaction.",` +
+			`"parameters":{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}}]}`),
+	}
+	result, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), req, opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var content strings.Builder
+	created := 0
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error: %v", chunk.Err)
+		}
+		payload := string(chunk.Payload)
+		if strings.Contains(payload, "response.created") {
+			created++
+		}
+		content.WriteString(payload)
+	}
+	if attempts < 2 {
+		t.Fatalf("upstream attempts = %d, want the stream reopened", attempts)
+	}
+	if !strings.Contains(content.String(), "response.completed") {
+		t.Fatalf("stream did not complete: %s", content.String())
+	}
+}

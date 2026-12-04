@@ -93,7 +93,10 @@ func (t *responsesStreamCompletionTracker) ErrIfIncomplete() error {
 			return err
 		}
 	}
-	log.Warnf("responses stream: upstream closed without a terminal event: counts=%v last=%v", t.seenTypes, t.lastTypes)
+	// When nothing at all was seen, the bytes that did arrive say why: a chunk
+	// that is not an SSE block (no "data:" line) never becomes an event, so the
+	// stream reads as empty even though the executor emitted something.
+	log.Warnf("responses stream: upstream closed without a terminal event: counts=%v last=%v tail=%q", t.seenTypes, t.lastTypes, truncateForLog(t.buffer, 160))
 	return newResponsesStreamIncompleteError()
 }
 
@@ -120,6 +123,16 @@ func (t *responsesStreamCompletionTracker) rememberTypes(block []byte) {
 			t.lastTypes = t.lastTypes[len(t.lastTypes)-12:]
 		}
 	}
+}
+
+// truncateForLog renders at most n bytes of b so an operator can see what a
+// stream carried without dumping a whole reply into the log.
+func truncateForLog(b []byte, n int) string {
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) <= n {
+		return string(trimmed)
+	}
+	return string(trimmed[:n]) + "…"
 }
 
 func newResponsesStreamIncompleteError() *Error {

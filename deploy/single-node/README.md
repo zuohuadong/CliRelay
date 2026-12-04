@@ -33,6 +33,13 @@ install -m 0755 clirelay-native-upgrade.sh /usr/local/bin/clirelay-upgrade
 clirelay-upgrade /root/cli-proxy-api.new --expected-version v0.6.5-7471-g64c35950f
 ```
 
+The rollback branch is exercised, not assumed. An isolated unit
+(`clirelay-selftest`, `127.0.0.1:18317`, a stand-in binary) was given a
+candidate that prints its build line and then never listens: the health gate
+failed, the previous binary came back and served again. That drill is also how
+the `CLIRELAY_PROBE_TIMEOUT` bound in `read_version` was found — the same
+candidate otherwise blocks the version probe forever.
+
 ### The stop window on a single slot
 
 There is no second slot to move traffic to, so a restart is downtime for as

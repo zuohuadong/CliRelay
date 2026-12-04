@@ -30,6 +30,10 @@ PORT="${CLIRELAY_PORT:-8317}"
 HOST="127.0.0.1:${PORT}"
 BACKUP_DIR="${CLIRELAY_BACKUP_DIR:-/root/clirelay-backups}"
 HEALTH_TIMEOUT="${CLIRELAY_HEALTH_TIMEOUT:-90}"
+# A candidate that prints its build line and then hangs must not hang the deploy
+# with it: the version probe is the one place the script runs code from the
+# candidate, so it is the one place a broken build can stall it.
+PROBE_TIMEOUT="${CLIRELAY_PROBE_TIMEOUT:-10}"
 KEEP_BACKUPS=10
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -74,7 +78,9 @@ read_version() {
 	# flag it accepts, so the usage error that follows is expected.
 	# The build line continues with ", Commit: ..., BuiltAt: ..."; the HTTP
 	# header carries only the leading version token, so strip the rest.
-	"$1" --version 2>&1 \
+	# timeout bounds a candidate that prints and then hangs (a build that never
+	# reaches its listener), which would otherwise stall the deploy here.
+	timeout "$PROBE_TIMEOUT" "$1" --version 2>&1 \
 		| sed -n 's/^CliRelay Version: *//p' \
 		| head -n 1 \
 		| cut -d, -f1 \

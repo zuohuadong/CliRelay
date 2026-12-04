@@ -464,7 +464,7 @@ func (s executionService) wrapStreamResult(
 		// handler still move a failed stream to another account.
 		delivered := false
 		forward := true
-		completionTracker := newResponsesStreamCompletionTracker(sourceFormat)
+		completionTracker := newResponsesStreamCompletionTracker(sourceFormat).WithModel(routeModel)
 		for chunk := range streamChunks {
 			if chunk.Err == nil && !delivered && hasFirstToken(chunk.Payload) {
 				delivered = true

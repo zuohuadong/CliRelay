@@ -37,6 +37,7 @@ func responsesStreamFinished(eventType string) bool {
 }
 
 type responsesStreamCompletionTracker struct {
+	model       string
 	buffer      []byte
 	completed   bool
 	terminalErr error
@@ -77,6 +78,16 @@ func (t *responsesStreamCompletionTracker) Observe(chunk []byte) {
 	}
 }
 
+// WithModel labels the tracker so an incomplete stream names the model it was
+// for: the same warning comes from every provider.
+func (t *responsesStreamCompletionTracker) WithModel(model string) *responsesStreamCompletionTracker {
+	if t == nil {
+		return nil
+	}
+	t.model = model
+	return t
+}
+
 func (t *responsesStreamCompletionTracker) ErrIfIncomplete() error {
 	if t == nil || t.completed {
 		return nil
@@ -96,7 +107,7 @@ func (t *responsesStreamCompletionTracker) ErrIfIncomplete() error {
 	// When nothing at all was seen, the bytes that did arrive say why: a chunk
 	// that is not an SSE block (no "data:" line) never becomes an event, so the
 	// stream reads as empty even though the executor emitted something.
-	log.Warnf("responses stream: upstream closed without a terminal event: counts=%v last=%v tail=%q", t.seenTypes, t.lastTypes, truncateForLog(t.buffer, 160))
+	log.Warnf("responses stream: upstream closed without a terminal event (model=%s): counts=%v last=%v tail=%q", t.model, t.seenTypes, t.lastTypes, truncateForLog(t.buffer, 160))
 	return newResponsesStreamIncompleteError()
 }
 

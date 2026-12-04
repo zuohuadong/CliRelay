@@ -99,13 +99,12 @@ echo "running version: ${RUNNING:-<unknown>}"
 if ! printf '%s' "${RUNNING:-}" | grep -q "$SHA"; then
   echo "version check failed; rolling back to ${PREV_IMAGE}" >&2
   sed -i "s|^CLI_PROXY_IMAGE=.*|CLI_PROXY_IMAGE=${PREV_IMAGE}|" .env
-  # --no-deps: this node reads its database over the shared tunnel, and the local
-# postgres service must not be resurrected by a dependency start.
-docker compose --env-file .env up -d --no-deps --force-recreate cli-proxy-api >/dev/null
+  # --no-deps for the same reason as above.
+  docker compose --env-file .env up -d --no-deps --force-recreate cli-proxy-api >/dev/null
   exit 1
 fi
 echo "ok: ${TAG}"
-echo "rollback: CLI_PROXY_IMAGE=${PREV_IMAGE} then docker compose up -d --force-recreate cli-proxy-api"
+echo "rollback: CLI_PROXY_IMAGE=${PREV_IMAGE} then docker compose up -d --no-deps --force-recreate cli-proxy-api"
 REMOTE
 
 echo "== public check ${DOMAIN}/readyz"

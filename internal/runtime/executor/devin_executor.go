@@ -657,6 +657,10 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		pending = nil
 	}
 
+	// The headers belong to the response that was open when the caller asked for
+	// the stream; the goroutine may replace httpResp when it reopens, so read
+	// them here rather than racing it.
+	resultHeaders := httpResp.Header.Clone()
 	out := make(chan cliproxyexecutor.StreamChunk)
 	go func() {
 		defer close(out)
@@ -769,7 +773,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
 		}
 	}()
-	return &cliproxyexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}, nil
+	return &cliproxyexecutor.StreamResult{Headers: resultHeaders, Chunks: out}, nil
 }
 
 // devinEndStreamError turns the body of an end-stream frame into an error.

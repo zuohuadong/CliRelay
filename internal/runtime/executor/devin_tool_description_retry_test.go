@@ -380,8 +380,10 @@ func TestDevinStreamEmptyStreamSurfacesAnError(t *testing.T) {
 	if payloads != 0 {
 		t.Fatalf("payloads = %d, want none: an empty stream has nothing to say", payloads)
 	}
-	if want := devinEmptyStreamRetries + 1; attempts != want {
-		t.Fatalf("upstream attempts = %d, want %d (one send plus the retry budget)", attempts, want)
+	// One send, the peek-time retries, then the mid-flight reopen: only after
+	// all of them is the client told the upstream produced nothing.
+	if want := devinEmptyStreamRetries + devinEmptyStreamReopens + 1; attempts != want {
+		t.Fatalf("upstream attempts = %d, want %d (one send plus the retry budgets)", attempts, want)
 	}
 }
 
@@ -468,7 +470,7 @@ func TestDevinEmptyStreamRetriesAreBounded(t *testing.T) {
 	if streamErr == nil {
 		t.Fatal("expected the empty stream to surface once the retries are spent")
 	}
-	if want := devinEmptyStreamRetries + 1; attempts != want {
+	if want := devinEmptyStreamRetries + devinEmptyStreamReopens + 1; attempts != want {
 		t.Fatalf("upstream attempts = %d, want %d", attempts, want)
 	}
 }
@@ -553,5 +555,50 @@ func TestDevinStripsNewProseAfterAnyRefusal(t *testing.T) {
 	}
 	if !strings.Contains(string(stripped), "write_stdin") {
 		t.Fatalf("the new tool was dropped instead of its prose: %s", stripped)
+	}
+}
+
+// TestDevinReopensAStreamThatProducedNothing covers the drops that the peek-time
+// retry cannot see: the upstream sends a frame the executor cannot turn into
+// output, then closes. The client has an open response with no events in it, so
+// reopening is invisible to it.
+func TestDevinReopensAStreamThatProducedNothing(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	attempts := 0
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		if attempts == 1 {
+			// An undecodable frame, then a clean end without any text: frames
+			// arrived, so the peek-time retry stays out of it.
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+				Body:       devinFrameReader([]byte{0xff, 0xff, 0xff}),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(devinTextFrame(t, "po")),
+		}, nil
+	}))
+
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+	result, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), devinRequestWithTool(true), opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var content strings.Builder
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error: %v", chunk.Err)
+		}
+		content.WriteString(gjson.GetBytes(chunk.Payload, "choices.0.delta.content").String())
+	}
+	if attempts != 2 {
+		t.Fatalf("upstream attempts = %d, want 2", attempts)
+	}
+	if got := content.String(); got != "po" {
+		t.Fatalf("streamed content = %q", got)
 	}
 }

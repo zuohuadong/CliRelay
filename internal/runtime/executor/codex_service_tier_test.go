@@ -10,11 +10,34 @@ import (
 func TestApplyCodexServiceTierPolicy(t *testing.T) {
 	baseBody := []byte(`{"model":"gpt-5.5","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}]}`)
 
-	t.Run("default strips service_tier", func(t *testing.T) {
+	t.Run("default follows the client fast switch", func(t *testing.T) {
 		clientBody := []byte(`{"model":"gpt-5.5","service_tier":"fast","input":"hello"}`)
 		out := applyCodexServiceTierPolicy(baseBody, clientBody, nil)
+		if got := gjson.GetBytes(out, "service_tier").String(); got != "priority" {
+			t.Fatalf("expected the client's fast to become priority, got %q", got)
+		}
+	})
+
+	t.Run("default leaves a tier-less request alone", func(t *testing.T) {
+		out := applyCodexServiceTierPolicy(baseBody, []byte(`{"model":"gpt-5.5","input":"hello"}`), nil)
 		if gjson.GetBytes(out, "service_tier").Exists() {
-			t.Fatalf("expected service_tier to be stripped, got %v", gjson.GetBytes(out, "service_tier").String())
+			t.Fatalf("expected no service_tier, got %v", gjson.GetBytes(out, "service_tier").String())
+		}
+	})
+
+	t.Run("default drops a tier the codex backend rejects", func(t *testing.T) {
+		clientBody := []byte(`{"model":"gpt-5.5","service_tier":"flex","input":"hello"}`)
+		out := applyCodexServiceTierPolicy(baseBody, clientBody, nil)
+		if gjson.GetBytes(out, "service_tier").Exists() {
+			t.Fatalf("expected flex to be dropped, got %v", gjson.GetBytes(out, "service_tier").String())
+		}
+	})
+
+	t.Run("default keeps ultrafast when that is what the client asked for", func(t *testing.T) {
+		clientBody := []byte(`{"model":"gpt-5.5","service_tier":"ultrafast","input":"hello"}`)
+		out := applyCodexServiceTierPolicy(baseBody, clientBody, nil)
+		if got := gjson.GetBytes(out, "service_tier").String(); got != "ultrafast" {
+			t.Fatalf("expected ultrafast, got %q", got)
 		}
 	})
 
@@ -57,6 +80,15 @@ func TestApplyCodexServiceTierPolicy(t *testing.T) {
 		out := applyCodexServiceTierPolicy(baseBody, clientBody, auth)
 		if got := gjson.GetBytes(out, "service_tier").String(); got != "priority" {
 			t.Fatalf("expected service_tier=priority when pass receives fast, got %q", got)
+		}
+	})
+
+	t.Run("pass drops the tiers the backend rejects", func(t *testing.T) {
+		auth := &cliproxyauth.Auth{Metadata: map[string]any{"codex_service_tier": "flex"}}
+		clientBody := []byte(`{"model":"gpt-5.5","service_tier":"scale","input":"hello"}`)
+		out := applyCodexServiceTierPolicy(baseBody, clientBody, auth)
+		if got := gjson.GetBytes(out, "service_tier").String(); got != "flex" {
+			t.Fatalf("expected the forced flex, got %q", got)
 		}
 	})
 

@@ -13,6 +13,10 @@ import (
 // applyCodexServiceTierPolicy adjusts the top-level "service_tier" on an outbound Codex request body
 // based on per-account settings and incoming client payload. Upstream remains
 // authoritative for model/account tier eligibility; never silently downgrade it.
+//
+// With no per-account policy the client decides, so the Fast / priority switch
+// in Codex Desktop and Codex CLI reaches the upstream ("fast" is the client's
+// spelling of "priority"). Accounts that must stay off priority set "drop".
 func applyCodexServiceTierPolicy(body []byte, originalClientPayload []byte, auth *cliproxyauth.Auth) []byte {
 	if len(body) == 0 {
 		return body
@@ -52,7 +56,7 @@ func applyCodexServiceTierPolicy(body []byte, originalClientPayload []byte, auth
 			"service_tier": util.JSONString(tierPolicy),
 		}, nil)
 
-	case "pass":
+	case "pass", "", "default", "auto", "inherit":
 		// Passthrough client's requested service_tier (if any), normalized:
 		// "fast" -> "priority", valid tiers kept, invalid dropped
 		clientTier := ""
@@ -63,18 +67,17 @@ func applyCodexServiceTierPolicy(body []byte, originalClientPayload []byte, auth
 			clientTier = strings.TrimSpace(strings.ToLower(gjson.GetBytes(body, "service_tier").String()))
 		}
 
+		// The ChatGPT codex backend accepts exactly two tiers and answers
+		// "Unsupported service_tier" for the rest, so anything else is dropped
+		// instead of being forwarded to fail the whole turn.
 		switch clientTier {
 		case "priority", "fast":
 			return util.MutateTopLevelObject(body, map[string][]byte{
 				"service_tier": util.JSONString("priority"),
 			}, nil)
-		case "flex":
+		case "ultrafast":
 			return util.MutateTopLevelObject(body, map[string][]byte{
-				"service_tier": util.JSONString("flex"),
-			}, nil)
-		case "ultrafast", "auto", "default", "scale":
-			return util.MutateTopLevelObject(body, map[string][]byte{
-				"service_tier": util.JSONString(clientTier),
+				"service_tier": util.JSONString("ultrafast"),
 			}, nil)
 		default:
 			return util.MutateTopLevelObject(body, nil, []string{"service_tier"})
@@ -85,8 +88,8 @@ func applyCodexServiceTierPolicy(body []byte, originalClientPayload []byte, auth
 		return util.MutateTopLevelObject(body, nil, []string{"service_tier"})
 
 	default:
-		// Default / auto / empty: standard safe behavior (strip service_tier from outbound body
-		// unless explicitly enabled, avoiding unexpected charges or 400 errors from upstream).
+		// Anything else is not a policy we know: fall back to the standard
+		// (client-controlled) behavior rather than guessing a tier.
 		return util.MutateTopLevelObject(body, nil, []string{"service_tier"})
 	}
 }

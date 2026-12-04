@@ -131,3 +131,41 @@ func purgeExpiredVideoJobs() {
 		return true
 	})
 }
+
+// VideoUploadStore receives the clip a Zero Data Retention team's upstream
+// uploads instead of returning it. Without one, a caller must name its own
+// output.upload_url and polls never carry a video.url.
+type VideoUploadStore interface {
+	// Reserve creates an empty upload slot before the submission is sent. origin
+	// is the absolute origin the caller reached us on, so the URL the upstream is
+	// told to upload to comes back to this same deployment.
+	Reserve(origin string) (token string, uploadURL string, err error)
+	// Bind ties the slot to the request id the submission answered with.
+	Bind(token, requestID string)
+	// Release drops a slot whose submission failed.
+	Release(token string)
+	// LookupRequest finds the finished clip of a request id and answers with its
+	// absolute URL.
+	LookupRequest(origin, requestID string) (url string, ok bool)
+}
+
+type videoUploadStoreHolder struct{ store VideoUploadStore }
+
+var sharedVideoUploads atomic.Pointer[videoUploadStoreHolder]
+
+// SetVideoUploadStore installs store for every video handler of this process;
+// nil disables the relay-hosted upload target.
+func SetVideoUploadStore(store VideoUploadStore) {
+	if store == nil {
+		sharedVideoUploads.Store(nil)
+		return
+	}
+	sharedVideoUploads.Store(&videoUploadStoreHolder{store: store})
+}
+
+func sharedVideoUploadStore() VideoUploadStore {
+	if holder := sharedVideoUploads.Load(); holder != nil {
+		return holder.store
+	}
+	return nil
+}

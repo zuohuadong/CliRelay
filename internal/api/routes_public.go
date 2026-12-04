@@ -66,12 +66,22 @@ func (s *Server) setupRoutes() {
 	s.useInferenceMiddleware(groupedV1, s.v1RequestStages(groupRoutingMiddleware(s.resolveRoute)))
 	registerV1Routes(groupedV1)
 
+	// Render delivery for video teams without a URL channel (see video_uploads.go).
+	// These sit outside the inference middleware on purpose: xAI holds no API key of
+	// ours, and the random upload token in the path is the credential.
+	if s.videoStore != nil {
+		s.engine.PUT("/v1/videos/uploads/:token", s.handleVideoUpload)
+		s.engine.POST("/v1/videos/uploads/:token", s.handleVideoUpload)
+		s.engine.GET("/v1/videos/uploads/:token", s.handleVideoDownload)
+	}
+
 	// MCP image generation (see mcp_image.go). MCP clients are configured with
 	// this URL and speak JSON-RPC to it, so it sits outside /v1 but runs the same
 	// request stages: the API key, its quotas and the model gate all apply.
 	mcp := s.engine.Group("/mcp")
 	s.useInferenceMiddleware(mcp, s.requestStages(rewrittenGroupRoutingMiddleware(s.resolveRoute)))
 	mcp.POST("/image", s.mcpImageHandler())
+	mcp.POST("/video", s.mcpVideoHandler())
 
 	// Codex CLI direct route aliases (chatgpt_base_url compatible). Upstream
 	// CLIProxyAPI exposes these; clients such as the Codex CLI and the pi

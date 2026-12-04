@@ -41,12 +41,11 @@ func NewOpenAIVideosAPIHandler(apiHandlers *handlers.BaseAPIHandler) *OpenAIVide
 	return &OpenAIVideosAPIHandler{BaseAPIHandler: apiHandlers}
 }
 
-func (h *OpenAIVideosAPIHandler) Generations(c *gin.Context) {
-	rawJSON, ok := handlers.ReadJSONRequestBody(c)
-	if !ok {
-		return
-	}
-
+// RunGenerations executes one submission and answers with the upstream body, the
+// response headers and a client-facing error. The HTTP route and the MCP tool both
+// go through here, so a JSON-RPC caller gets the same quotas, request log and
+// upload handling as a REST one.
+func (h *OpenAIVideosAPIHandler) RunGenerations(c *gin.Context, rawJSON []byte) ([]byte, http.Header, *ImageExecError) {
 	modelName := strings.TrimSpace(gjson.GetBytes(rawJSON, "model").String())
 	if modelName == "" {
 		modelName = defaultVideoModelID
@@ -56,18 +55,34 @@ func (h *OpenAIVideosAPIHandler) Generations(c *gin.Context) {
 	}
 	provider := openAIVideoGenerationProvider(modelName)
 	if provider == "" {
-		writeOpenAIImagesError(c, http.StatusBadRequest, "invalid_request_error",
-			fmt.Sprintf("model %q is not a supported video generation model", modelName))
-		return
+		return nil, nil, &ImageExecError{Status: http.StatusBadRequest, Kind: "invalid_request_error",
+			Message: fmt.Sprintf("model %q is not a supported video generation model", modelName)}
 	}
 	if strings.TrimSpace(gjson.GetBytes(rawJSON, "prompt").String()) == "" {
-		writeOpenAIImagesError(c, http.StatusBadRequest, "invalid_request_error", "prompt is required")
-		return
+		return nil, nil, &ImageExecError{Status: http.StatusBadRequest, Kind: "invalid_request_error", Message: "prompt is required"}
+	}
+	if h.AuthManager == nil {
+		return nil, nil, &ImageExecError{Status: http.StatusInternalServerError, Kind: "server_error",
+			Message: "authentication manager not initialized"}
 	}
 
-	if h.AuthManager == nil {
-		writeOpenAIImagesError(c, http.StatusInternalServerError, "server_error", "authentication manager not initialized")
-		return
+	// A Zero Data Retention team gets no clip back through the status poll: xAI
+	// uploads it to output.upload_url instead. When the caller named none, lend it
+	// ours, so the clip comes back to this deployment and the poll can still answer
+	// with a plain video.url.
+	uploadToken := ""
+	if !gjson.GetBytes(rawJSON, "output.upload_url").Exists() {
+		if store := sharedVideoUploadStore(); store != nil {
+			token, uploadURL, reserveErr := store.Reserve(videoUploadOrigin(c))
+			if reserveErr != nil {
+				log.WithError(reserveErr).Warn("openai videos: could not reserve an upload slot; the caller must supply output.upload_url")
+			} else if updated, setErr := sjson.SetBytes(rawJSON, "output.upload_url", uploadURL); setErr == nil {
+				rawJSON = updated
+				uploadToken = token
+			} else {
+				store.Release(token)
+			}
+		}
 	}
 
 	cliCtx := ginRequestContext(c)
@@ -90,15 +105,24 @@ func (h *OpenAIVideosAPIHandler) Generations(c *gin.Context) {
 		Metadata:        execMeta,
 	})
 	if err != nil {
+		if uploadToken != "" {
+			if store := sharedVideoUploadStore(); store != nil {
+				store.Release(uploadToken)
+			}
+		}
 		status := http.StatusBadGateway
 		if statusErr, ok := err.(coreexecutor.StatusError); ok && statusErr.StatusCode() > 0 {
 			status = statusErr.StatusCode()
 		}
-		writeOpenAIImagesError(c, status, errorTypeForStatus(status), err.Error())
-		return
+		return nil, nil, &ImageExecError{Status: status, Kind: errorTypeForStatus(status), Message: err.Error()}
 	}
 
 	if requestID := strings.TrimSpace(gjson.GetBytes(resp.Payload, "request_id").String()); requestID != "" {
+		if uploadToken != "" {
+			if store := sharedVideoUploadStore(); store != nil {
+				store.Bind(uploadToken, requestID)
+			}
+		}
 		route := VideoJobRoute{
 			Model:    modelName,
 			Provider: provider,
@@ -112,16 +136,39 @@ func (h *OpenAIVideosAPIHandler) Generations(c *gin.Context) {
 		}
 	}
 
-	handlers.WriteUpstreamHeaders(c.Writer.Header(), resp.Headers)
-	c.Data(http.StatusOK, "application/json; charset=utf-8", resp.Payload)
+	return resp.Payload, resp.Headers, nil
+}
+
+func (h *OpenAIVideosAPIHandler) Generations(c *gin.Context) {
+	rawJSON, ok := handlers.ReadJSONRequestBody(c)
+	if !ok {
+		return
+	}
+	payload, headers, execErr := h.RunGenerations(c, rawJSON)
+	if execErr != nil {
+		writeOpenAIImagesError(c, execErr.Status, execErr.Kind, execErr.Message)
+		return
+	}
+	handlers.WriteUpstreamHeaders(c.Writer.Header(), headers)
+	c.Data(http.StatusOK, "application/json; charset=utf-8", payload)
 }
 
 // Status serves GET /v1/videos/:request_id.
 func (h *OpenAIVideosAPIHandler) Status(c *gin.Context) {
-	requestID := strings.TrimSpace(c.Param("request_id"))
-	if requestID == "" {
-		writeOpenAIImagesError(c, http.StatusBadRequest, "invalid_request_error", "request_id is required")
+	payload, headers, execErr := h.RunStatus(c, strings.TrimSpace(c.Param("request_id")))
+	if execErr != nil {
+		writeOpenAIImagesError(c, execErr.Status, execErr.Kind, execErr.Message)
 		return
+	}
+	handlers.WriteUpstreamHeaders(c.Writer.Header(), headers)
+	c.Data(http.StatusOK, "application/json; charset=utf-8", payload)
+}
+
+// RunStatus polls one generation. It answers with the upstream body, the response
+// headers and a client-facing error; the HTTP route and the MCP tool share it.
+func (h *OpenAIVideosAPIHandler) RunStatus(c *gin.Context, requestID string) ([]byte, http.Header, *ImageExecError) {
+	if requestID == "" {
+		return nil, nil, &ImageExecError{Status: http.StatusBadRequest, Kind: "invalid_request_error", Message: "request_id is required"}
 	}
 
 	cliCtx := ginRequestContext(c)
@@ -129,8 +176,8 @@ func (h *OpenAIVideosAPIHandler) Status(c *gin.Context) {
 
 	job, ok, err := lookupVideoJob(cliCtx, requestID)
 	if err != nil {
-		writeOpenAIImagesError(c, http.StatusServiceUnavailable, "server_error", "video request lookup is unavailable; retry shortly")
-		return
+		return nil, nil, &ImageExecError{Status: http.StatusServiceUnavailable, Kind: "server_error",
+			Message: "video request lookup is unavailable; retry shortly"}
 	}
 	// Another tenant's id is answered exactly like an unknown one, so polling
 	// cannot confirm that an id exists.
@@ -141,20 +188,19 @@ func (h *OpenAIVideosAPIHandler) Status(c *gin.Context) {
 		// The mapping expires with the job, so an id from a restarted process or
 		// from hours ago is genuinely unknown here. Say so rather than guessing an
 		// account: polling with the wrong credential returns someone else's 404.
-		writeOpenAIImagesError(c, http.StatusNotFound, "invalid_request_error",
-			fmt.Sprintf("video request %q is not known to this server; it may have expired", requestID))
-		return
+		return nil, nil, &ImageExecError{Status: http.StatusNotFound, Kind: "invalid_request_error",
+			Message: fmt.Sprintf("video request %q is not known to this server; it may have expired", requestID)}
 	}
 
 	if h.AuthManager == nil {
-		writeOpenAIImagesError(c, http.StatusInternalServerError, "server_error", "authentication manager not initialized")
-		return
+		return nil, nil, &ImageExecError{Status: http.StatusInternalServerError, Kind: "server_error",
+			Message: "authentication manager not initialized"}
 	}
 
 	payload, err := sjson.SetBytes([]byte(`{}`), "request_id", requestID)
 	if err != nil {
-		writeOpenAIImagesError(c, http.StatusInternalServerError, "server_error", "encode video status request")
-		return
+		return nil, nil, &ImageExecError{Status: http.StatusInternalServerError, Kind: "server_error",
+			Message: "encode video status request"}
 	}
 
 	execMeta := cloneImageExecutionMetadata(meta)
@@ -176,8 +222,7 @@ func (h *OpenAIVideosAPIHandler) Status(c *gin.Context) {
 		if statusErr, ok := err.(coreexecutor.StatusError); ok && statusErr.StatusCode() > 0 {
 			status = statusErr.StatusCode()
 		}
-		writeOpenAIImagesError(c, status, errorTypeForStatus(status), err.Error())
-		return
+		return nil, nil, &ImageExecError{Status: status, Kind: errorTypeForStatus(status), Message: err.Error()}
 	}
 
 	if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(resp.Payload, "status").String()), "done") {
@@ -186,8 +231,52 @@ func (h *OpenAIVideosAPIHandler) Status(c *gin.Context) {
 		}
 	}
 
-	handlers.WriteUpstreamHeaders(c.Writer.Header(), resp.Headers)
-	c.Data(http.StatusOK, "application/json; charset=utf-8", resp.Payload)
+	return withRelayedVideoURL(c, requestID, resp.Payload), resp.Headers, nil
+}
+
+// withRelayedVideoURL names the clip the upstream uploaded to us. A ZDR team's
+// status poll carries no video.url, and a client that was handed a request id has
+// no other way to learn where the bytes are.
+func withRelayedVideoURL(c *gin.Context, requestID string, payload []byte) []byte {
+	if strings.TrimSpace(gjson.GetBytes(payload, "video.url").String()) != "" {
+		return payload
+	}
+	store := sharedVideoUploadStore()
+	if store == nil {
+		return payload
+	}
+	url, ok := store.LookupRequest(videoUploadOrigin(c), requestID)
+	if !ok {
+		return payload
+	}
+	updated, err := sjson.SetBytes(payload, "video.url", url)
+	if err != nil {
+		return payload
+	}
+	return updated
+}
+
+// videoUploadOrigin is the absolute origin the caller used. The relay sits behind
+// a TLS terminator, so the forwarded headers win over the local listen address.
+func videoUploadOrigin(c *gin.Context) string {
+	if c == nil || c.Request == nil {
+		return ""
+	}
+	scheme := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto"))
+	if scheme == "" {
+		scheme = "https"
+		if c.Request.TLS == nil {
+			scheme = "http"
+		}
+	}
+	host := strings.TrimSpace(strings.Split(c.GetHeader("X-Forwarded-Host"), ",")[0])
+	if host == "" {
+		host = c.Request.Host
+	}
+	if host == "" {
+		return ""
+	}
+	return scheme + "://" + host
 }
 
 func tenantIDFromMetadata(meta map[string]any) string {

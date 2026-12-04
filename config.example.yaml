@@ -442,6 +442,23 @@ codex:
 # only to pin a specific carrier, e.g. to control cost.
 # codex-image-base-model: "gpt-5.5"
 
+# Where clips rendered by a video team that cannot receive a URL are stored.
+# xAI delivers a clip to the URL in output.upload_url, and a Zero Data Retention
+# team has no other delivery path: without that field the request is refused, and
+# the status poll carries no video.url even after a successful render. Point this
+# at a writable directory and the relay lends the upstream its own upload target,
+# serves the clip back from /v1/videos/uploads/<token>, and fills video.url into
+# the poll. Relative paths resolve against the working directory; empty disables
+# it, and then such a team must be given output.upload_url by the caller.
+video-upload-dir: "data/video-uploads"
+# Public origin written into the upload URL handed to xAI, e.g.
+# "https://cliapi.example.com". Empty derives it from each request's
+# X-Forwarded-Proto/Host, which is right behind a reverse proxy.
+# video-upload-base-url: "https://cliapi.example.com"
+# How long a finished clip stays downloadable, and the size of one clip.
+# video-upload-ttl-hours: 24
+# video-upload-max-mb: 512
+
 # Speed tier for Codex OAuth turns: "priority" (Fast), "ultrafast", "pass"
 # (follow the client), or "drop". Unset follows the client, so the Fast switch in
 # Codex Desktop / Codex CLI reaches the upstream. A per-account

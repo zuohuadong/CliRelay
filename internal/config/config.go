@@ -199,6 +199,24 @@ type Config struct {
 	// websocket pinned to the conversation. See CodexUpstreamIncrementalConfig.
 	CodexUpstreamIncremental CodexUpstreamIncrementalConfig `yaml:"codex-upstream-incremental,omitempty" json:"codex-upstream-incremental,omitempty"`
 
+	// VideoUploadDir is where clips rendered by a Zero Data Retention video team
+	// are stored when the caller supplied no output.upload_url. Empty disables the
+	// relay-hosted upload target, and then such a team cannot generate video at
+	// all: xAI refuses the request without that field. Relative paths resolve
+	// against the process working directory.
+	VideoUploadDir string `yaml:"video-upload-dir,omitempty" json:"video-upload-dir,omitempty"`
+
+	// VideoUploadBaseURL is the public origin written into the upload URL handed
+	// to xAI, e.g. https://cliapi.example.com. Empty derives it from each request.
+	VideoUploadBaseURL string `yaml:"video-upload-base-url,omitempty" json:"video-upload-base-url,omitempty"`
+
+	// VideoUploadTTLHours is how long a finished clip stays downloadable. 0 keeps
+	// the 24 hour default.
+	VideoUploadTTLHours int `yaml:"video-upload-ttl-hours,omitempty" json:"video-upload-ttl-hours,omitempty"`
+
+	// VideoUploadMaxMB bounds one clip upload. 0 keeps the 512 MiB default.
+	VideoUploadMaxMB int `yaml:"video-upload-max-mb,omitempty" json:"video-upload-max-mb,omitempty"`
+
 	// ProxyPool stores reusable outbound proxies that can be referenced by providers and auth files.
 	ProxyPool []ProxyPoolEntry `yaml:"proxy-pool,omitempty" json:"proxy-pool,omitempty"`
 

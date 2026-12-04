@@ -111,8 +111,15 @@ func (t *responsesStreamCompletionTracker) ErrIfIncomplete() error {
 	// events arrived, and that is the difference between an upstream that said
 	// nothing and one whose last block simply never got its blank line.
 	t.rememberTypes(t.buffer)
-	log.Warnf("responses stream: upstream closed without a terminal event (model=%s): counts=%v last=%v buffered=%d bytes=%d tail=%q",
-		t.model, t.seenTypes, t.lastTypes, len(t.buffer), bytes.Count(t.buffer, []byte("\n\n")), truncateForLog(t.buffer, 120))
+	// The tail is shown from just after the first block: the head is always
+	// response.created, and what follows is what decides whether the stream
+	// carried events without separators or nothing at all.
+	afterHead := t.buffer
+	if len(afterHead) > 240 {
+		afterHead = afterHead[240:]
+	}
+	log.Warnf("responses stream: upstream closed without a terminal event (model=%s): counts=%v last=%v buffered=%d bytes=%d head=%q after=%q",
+		t.model, t.seenTypes, t.lastTypes, len(t.buffer), bytes.Count(t.buffer, []byte("\n\n")), truncateForLog(t.buffer, 120), truncateForLog(afterHead, 240))
 	return newResponsesStreamIncompleteError()
 }
 

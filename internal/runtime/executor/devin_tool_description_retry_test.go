@@ -470,3 +470,65 @@ func TestDevinEmptyStreamRetriesAreBounded(t *testing.T) {
 		t.Fatalf("upstream attempts = %d, want %d", attempts, want)
 	}
 }
+
+// TestDevinStreamSecondTurnSkipsTheRefusal pins the cache on the streaming path:
+// once a catalog has been refused, the next turn must go out stripped on the
+// first attempt instead of paying the refusal again.
+func TestDevinStreamSecondTurnSkipsTheRefusal(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	attempts := 0
+	refusals := 0
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		attempts++
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		for _, description := range devinToolDescriptions(t, body) {
+			if description != "" && attempts <= 2 {
+				refusals++
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+					Body:       io.NopCloser(bytes.NewReader(devinRefusalFrame("permission_denied", "Unable to process request due to an MCP configuration issue."))),
+				}, nil
+			}
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(devinTextFrame(t, "pong")),
+		}, nil
+	}))
+
+	executor := NewDevinExecutor(&config.Config{})
+	auth := devinTestAuth("https://upstream.test")
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+
+	drain := func(stream *cliproxyexecutor.StreamResult) {
+		t.Helper()
+		for chunk := range stream.Chunks {
+			if chunk.Err != nil {
+				t.Fatalf("stream error: %v", chunk.Err)
+			}
+		}
+	}
+	first, err := executor.ExecuteStream(ctx, auth, devinRequestWithTool(true), opts)
+	if err != nil {
+		t.Fatalf("first ExecuteStream: %v", err)
+	}
+	drain(first)
+	if attempts != 2 || refusals != 1 {
+		t.Fatalf("first turn attempts=%d refusals=%d, want 2/1", attempts, refusals)
+	}
+
+	attempts, refusals = 0, 0
+	second, err := executor.ExecuteStream(ctx, auth, devinRequestWithTool(true), opts)
+	if err != nil {
+		t.Fatalf("second ExecuteStream: %v", err)
+	}
+	drain(second)
+	if attempts != 1 || refusals != 0 {
+		t.Fatalf("second turn attempts=%d refusals=%d, want 1/0: the cache must skip the refused round trip", attempts, refusals)
+	}
+}

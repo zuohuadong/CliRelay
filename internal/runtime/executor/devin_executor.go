@@ -356,6 +356,23 @@ func devinToolDescriptionTexts(body []byte) []string {
 	return out
 }
 
+// devinToolNames lists the names of the function declarations in body. The
+// prose is what the upstream refuses, so the names are what identifies the
+// catalog in a log line without quoting the tool text.
+func devinToolNames(body []byte) string {
+	root, ok := devinDecodeBody(body)
+	if !ok {
+		return ""
+	}
+	names := make([]string, 0, 8)
+	for _, declaration := range devinFunctionDeclarations(root) {
+		if name, ok := declaration["name"].(string); ok && strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
+	}
+	return strings.Join(names, ",")
+}
+
 // devinRememberRefusedDescriptions records that the upstream refused this
 // catalog, so later requests drop the prose before asking.
 func devinRememberRefusedDescriptions(body []byte) {
@@ -501,7 +518,7 @@ func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		// The upstream rejected the wording of the tool catalog, not the call:
 		// resend once with the descriptions removed.
 		if stripped, ok := e.devinToolDescriptionRetry(errRead, sentBody, refusalRetried); ok {
-			log.Infof("devin executor: retrying without tool descriptions after %v", errRead)
+			log.Infof("devin executor: retrying without tool descriptions after %v (model=%s tools=%s)", errRead, req.Model, devinToolNames(body))
 			// Learn the refusal before the retry so a retry that fails too still
 			// spares every later request the refused round trip.
 			devinRememberRefusedDescriptions(body)
@@ -593,7 +610,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			reporter.publishFailure(execCtx.Context)
 			return nil, errUpstream
 		}
-		log.Infof("devin executor: retrying stream without tool descriptions after %v", errUpstream)
+		log.Infof("devin executor: retrying stream without tool descriptions after %v (model=%s tools=%s)", errUpstream, req.Model, devinToolNames(body))
 		// Learn the refusal before the retry: when the retried stream fails too,
 		// the catalog still has to be remembered, or every later request pays the
 		// refused round trip again.

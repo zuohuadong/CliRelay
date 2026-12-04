@@ -102,3 +102,32 @@ func TestXAIVideoEndpointUsesMediaHost(t *testing.T) {
 		t.Fatal("a malformed request id must not produce an endpoint")
 	}
 }
+
+// A Zero Data Retention team gets "must provide output.upload_url" and no clip,
+// so the delivery target has to survive request shaping. Only the documented key
+// is kept, because xAI rejects any argument it does not know.
+func TestShapeXAIVideoRequestKeepsOutputUploadURL(t *testing.T) {
+	payload := []byte(`{"model":"grok-imagine-video-1.5","prompt":"a cat","output":{"upload_url":"https://example.test/put/clip.mp4","extra":1}}`)
+
+	shaped, dropped := shapeXAIVideoRequest(payload)
+
+	if got := gjson.GetBytes(shaped, "output.upload_url").String(); got != "https://example.test/put/clip.mp4" {
+		t.Fatalf("output.upload_url = %q, want the caller's target: %s", got, shaped)
+	}
+	if gjson.GetBytes(shaped, "output.extra").Exists() {
+		t.Fatalf("an unknown output key must be dropped: %s", shaped)
+	}
+	if len(dropped) != 0 {
+		t.Fatalf("dropped = %v, want nothing", dropped)
+	}
+
+	// An output object without a usable url is not worth forwarding.
+	empty, _ := shapeXAIVideoRequest([]byte(`{"prompt":"a cat","output":{"upload_url":"  "}}`))
+	if gjson.GetBytes(empty, "output").Exists() {
+		t.Fatalf("an upload_url-less output must be dropped: %s", empty)
+	}
+	scalar, _ := shapeXAIVideoRequest([]byte(`{"prompt":"a cat","output":"https://example.test/x"}`))
+	if gjson.GetBytes(scalar, "output").Exists() {
+		t.Fatalf("a non-object output must be dropped: %s", scalar)
+	}
+}

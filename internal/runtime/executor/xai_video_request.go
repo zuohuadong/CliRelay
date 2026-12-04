@@ -31,6 +31,10 @@ var xaiVideoRequestFields = map[string]struct{}{
 	"resolution":           {},
 	// Passed through for upstream abuse attribution.
 	"user": {},
+	// output.upload_url is where a Zero Data Retention team's clip is delivered.
+	// Without it xAI refuses the request outright on such a team, so dropping the
+	// field made video generation impossible there rather than merely optional.
+	"output": {},
 }
 
 // shapeXAIVideoRequest removes fields the video endpoint rejects and normalizes the
@@ -45,7 +49,7 @@ func shapeXAIVideoRequest(payload []byte) ([]byte, []string) {
 		return payload, nil
 	}
 
-	shaped := normalizeXAIVideoImageField(payload)
+	shaped := normalizeXAIVideoOutputField(normalizeXAIVideoImageField(payload))
 	dropped := make([]string, 0, 4)
 	gjson.ParseBytes(shaped).ForEach(func(key, _ gjson.Result) bool {
 		name := key.String()
@@ -63,6 +67,29 @@ func shapeXAIVideoRequest(payload []byte) ([]byte, []string) {
 		return payload, nil
 	}
 	return shaped, dropped
+}
+
+// normalizeXAIVideoOutputField keeps only the documented output.upload_url and
+// drops the rest of the object, since xAI rejects any argument it does not know.
+//
+// A Zero Data Retention team gets "must provide output.upload_url" without it, so
+// the field is the difference between a clip and a 400 for those accounts.
+func normalizeXAIVideoOutputField(payload []byte) []byte {
+	output := gjson.GetBytes(payload, "output")
+	if !output.Exists() {
+		return payload
+	}
+	uploadURL := strings.TrimSpace(output.Get("upload_url").String())
+	if output.Type != gjson.JSON || !output.IsObject() || uploadURL == "" {
+		if next, err := sjson.DeleteBytes(payload, "output"); err == nil {
+			return next
+		}
+		return payload
+	}
+	if next, err := sjson.SetBytes(payload, "output", map[string]any{"upload_url": uploadURL}); err == nil {
+		return next
+	}
+	return payload
 }
 
 // normalizeXAIVideoImageField accepts the shapes clients actually send for the

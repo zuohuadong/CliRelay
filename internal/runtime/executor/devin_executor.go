@@ -772,10 +772,6 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// as a reply that never completes, which the Responses tracker blames on the
 		// credential. Say what happened instead, and do not let it read as a
 		// half-finished completion.
-		if !emitted && sawStop {
-			log.Warnf("devin executor: upstream finished the turn but nothing was emitted to the client (frames=%d text=%dB thinking=%dB tools=%d model=%s)",
-				frames, textBytes, thinkingBytes, tools, upstream.modelUID)
-		}
 		if frames == 0 && !emitted {
 			errEmpty := devinEmptyStreamError(upstream.modelUID)
 			reporter.publishFailure(execCtx.Context)
@@ -788,6 +784,14 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, tail, &param)
 			for i := range lines {
 				out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
+				emitted = true
+			}
+			if len(lines) == 0 {
+				// The upstream handed us a finished tool call and the translator
+				// had nothing to say about it: the client gets a stream with no
+				// events and blames the credential.
+				log.Warnf("devin executor: flushed %d tool call(s) but translated no events (format=%s model=%s tools=%v)",
+					len(toolAccumulator.calls()), execCtx.SourceFormat.String(), req.Model, devinToolNames(tail))
 			}
 		}
 		lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, []byte("[DONE]"), &param)

@@ -747,16 +747,13 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				chunk, done := frame.geminiStreamChunk(upstream.modelUID, &toolAccumulator)
 				if chunk != nil {
 					lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, chunk, &param)
-					for i := range lines {
-						// Every line is forwarded, empty ones included: the blank
-						// line is the SSE block separator, and dropping it makes the
-						// client's stream unparseable.
-						if len(strings.TrimSpace(lines[i])) == 0 {
+					for _, payload := range devinSSELines(lines) {
+						if len(bytes.TrimSpace(payload)) == 0 {
 							emptyLines++
 						} else {
 							emitted = true
 						}
-						out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
+						out <- cliproxyexecutor.StreamChunk{Payload: payload}
 					}
 				}
 				if done {
@@ -810,9 +807,9 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		if tail := toolAccumulator.flushChunk(upstream.modelUID); tail != nil {
 			lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, tail, &param)
 			nonEmpty := 0
-			for i := range lines {
-				out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
-				if len(strings.TrimSpace(lines[i])) > 0 {
+			for _, payload := range devinSSELines(lines) {
+				out <- cliproxyexecutor.StreamChunk{Payload: payload}
+				if len(bytes.TrimSpace(payload)) > 0 {
 					nonEmpty++
 					emitted = true
 				}
@@ -826,8 +823,8 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			}
 		}
 		lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, []byte("[DONE]"), &param)
-		for i := range lines {
-			out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
+		for _, payload := range devinSSELines(lines) {
+			out <- cliproxyexecutor.StreamChunk{Payload: payload}
 		}
 	}()
 	return &cliproxyexecutor.StreamResult{Headers: resultHeaders, Chunks: out}, nil
@@ -1075,6 +1072,31 @@ func devinCallNames(calls []devinToolCall) []string {
 		names = append(names, call.Name)
 	}
 	return names
+}
+
+// devinSSELines normalizes the lines a translator returns into complete SSE
+// blocks.
+//
+// The Gemini-to-Responses translator answers with blocks that end in a single
+// newline, so concatenating them yields "}}event: next" with no blank line
+// between blocks. A spec-following reader then has one unterminated block from
+// the start of the stream to its end: the client shows a reply that never
+// arrives, and the completion tracker reports "upstream closed without a
+// terminal event" for a stream that carried everything.
+func devinSSELines(lines []string) [][]byte {
+	out := make([][]byte, 0, len(lines))
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			out = append(out, []byte(line))
+			continue
+		}
+		if strings.HasSuffix(line, "\n\n") {
+			out = append(out, []byte(line))
+			continue
+		}
+		out = append(out, []byte(strings.TrimRight(line, "\n")+"\n\n"))
+	}
+	return out
 }
 
 // devinUsageMap renders usage in the Gemini field names the translators read.

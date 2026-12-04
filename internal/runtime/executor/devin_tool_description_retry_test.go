@@ -702,3 +702,41 @@ func TestDevinReportsATurnThatProducedNothing(t *testing.T) {
 		t.Fatalf("upstream attempts = %d, want at least %d", attempts, want)
 	}
 }
+
+// TestDevinStreamFramesEachEventAsAnSSEBlock guards the separator: the
+// Responses translator answers with single-newline blocks, and concatenating
+// them leaves a spec-following reader with one unterminated block for the whole
+// stream (bytes=0 of "\n\n" in a 3KB reply).
+func TestDevinStreamFramesEachEventAsAnSSEBlock(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(devinTextFrame(t, "po")),
+		}, nil
+	}))
+	req := cliproxyexecutor.Request{Model: "swe-2", Payload: []byte(`{"model":"swe-2","stream":true,"input":"ping"}`)}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
+	res, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), req, opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var all strings.Builder
+	for chunk := range res.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error: %v", chunk.Err)
+		}
+		all.Write(chunk.Payload)
+	}
+	stream := all.String()
+	if !strings.Contains(stream, "\n\n") {
+		t.Fatalf("no SSE block separator in the stream: %q", stream)
+	}
+	if strings.Contains(stream, "}}event:") || strings.Contains(stream, "}event:") {
+		t.Fatalf("two events were concatenated without a blank line: %q", stream)
+	}
+	if !strings.Contains(stream, "response.completed") {
+		t.Fatalf("stream did not complete: %q", stream)
+	}
+}

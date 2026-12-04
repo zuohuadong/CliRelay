@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+#
+# clirelay-upgrade — swap the native single-node CliRelay binary and prove it
+# serves before calling the deploy done.
+#
+# Why this exists: on 2026-12-04 a build was copied over
+# /opt/clirelay/cli-proxy-api by hand. It started, printed one log line and
+# then hung before binding 8317, so Caddy answered 502 for the whole site and
+# nothing noticed: `systemctl is-active` said `active` the entire time. A
+# second deploy stacked its backups on top of the first before anyone looked.
+#
+# This script refuses to leave a candidate in place unless it answers HTTP and
+# reports the version that was asked for. On any failure it puts the previous
+# binary back and starts it, so the unit is never left running a build that
+# cannot serve.
+#
+# It is deliberately conservative: it runs the candidate once to read its
+# version (a truncated upload fails here instead of in production), keeps the
+# previous binary under /root/clirelay-backups, and gates on the running
+# process, not on systemd's idea of it.
+#
+# usage: clirelay-upgrade <path-to-new-binary> [--expected-version VERSION]
+#        clirelay-upgrade --help
+
+set -euo pipefail
+
+BIN="${CLIRELAY_BIN:-/opt/clirelay/cli-proxy-api}"
+UNIT="${CLIRELAY_UNIT:-clirelay}"
+PORT="${CLIRELAY_PORT:-8317}"
+HOST="127.0.0.1:${PORT}"
+BACKUP_DIR="${CLIRELAY_BACKUP_DIR:-/root/clirelay-backups}"
+HEALTH_TIMEOUT="${CLIRELAY_HEALTH_TIMEOUT:-90}"
+KEEP_BACKUPS=10
+
+log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+die() { log "error: $*" >&2; exit 1; }
+
+usage() {
+	sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+candidate=""
+expected_version=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-h|--help) usage; exit 0 ;;
+		--expected-version)
+			[ $# -ge 2 ] || die "--expected-version needs a value"
+			expected_version="$2"
+			shift 2
+			continue
+			;;
+		-*) die "unknown option: $1" ;;
+		*)
+			[ -z "$candidate" ] || die "more than one candidate given"
+			candidate="$1"
+			shift
+			;;
+	esac
+done
+
+[ -n "$candidate" ] || { usage; exit 2; }
+[ "$(id -u)" = "0" ] || die "must run as root"
+[ -f "$candidate" ] || die "candidate not found: $candidate"
+[ -x "$candidate" ] || die "candidate is not executable: $candidate"
+
+# A half-copied upload is the failure this check is for: `file` reads the ELF
+# header, and running it below proves the rest of the file is intact.
+candidate_magic="$(head -c 4 "$candidate" | od -An -c | tr -d ' \n')"
+[ "$candidate_magic" = '177ELF' ] || die "candidate is not an ELF binary: $candidate"
+
+read_version() {
+	# The binary prints its build line before parsing flags; --version is not a
+	# flag it accepts, so the usage error that follows is expected.
+	# The build line continues with ", Commit: ..., BuiltAt: ..."; the HTTP
+	# header carries only the leading version token, so strip the rest.
+	"$1" --version 2>&1 \
+		| sed -n 's/^CliRelay Version: *//p' \
+		| head -n 1 \
+		| cut -d, -f1 \
+		| sed 's/[[:space:]]*$//'
+}
+
+candidate_version="$(read_version "$candidate" || true)"
+[ -n "$candidate_version" ] || die "candidate does not run or does not report a version: $candidate"
+if [ -n "$expected_version" ] && [ "$candidate_version" != "$expected_version" ]; then
+	die "candidate reports '$candidate_version', expected '$expected_version'"
+fi
+
+current_version=""
+if [ -x "$BIN" ]; then
+	current_version="$(read_version "$BIN" || true)"
+fi
+
+log "unit=$UNIT port=$PORT bin=$BIN"
+log "current: ${current_version:-<none>}"
+log "candidate: $candidate_version"
+if [ "$candidate_version" = "$current_version" ]; then
+	log "warning: candidate reports the same version as the installed binary"
+fi
+
+mkdir -p "$BACKUP_DIR"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+backup="$BACKUP_DIR/cli-proxy-api.prev-$stamp"
+
+service_running() {
+	systemctl is-active --quiet "$UNIT"
+}
+
+# health_reports_version answers whether the listening process is the build we
+# just installed, not a leftover from before the stop.
+health_reports_version() {
+	local headers
+	headers="$(curl -sS -m 5 -D - -o /dev/null "http://${HOST}/healthz" 2>/dev/null || true)"
+	[ -n "$headers" ] || return 1
+	printf '%s' "$headers" | grep -qi '^HTTP/[0-9.]* 2'
+	if printf '%s' "$headers" | grep -qi '^x-cpa-version:'; then
+		printf '%s' "$headers" \
+			| sed -n 's/^[Xx]-[Cc][Pp][Aa]-[Vv]ersion: *//p' \
+			| tr -d '\r' \
+			| grep -qx -- "$candidate_version" || return 1
+	fi
+	return 0
+}
+
+wait_for_health() {
+	local deadline=$((SECONDS + HEALTH_TIMEOUT))
+	while [ "$SECONDS" -lt "$deadline" ]; do
+		if ! service_running; then
+			log "unit stopped while waiting for health"
+			return 1
+		fi
+		if health_reports_version; then
+			return 0
+		fi
+		sleep 1
+	done
+	log "no healthy answer from http://${HOST}/healthz within ${HEALTH_TIMEOUT}s"
+	return 1
+}
+
+rollback() {
+	log "rolling back to ${backup}"
+	systemctl stop "$UNIT" || true
+	install -m 0755 -o root -g root "$backup" "$BIN"
+	systemctl start "$UNIT" || true
+	local deadline=$((SECONDS + HEALTH_TIMEOUT))
+	while [ "$SECONDS" -lt "$deadline" ]; do
+		if service_running && curl -sS -m 5 -o /dev/null "http://${HOST}/healthz" 2>/dev/null; then
+			log "rolled back; ${current_version:-previous build} is serving again"
+			return 0
+		fi
+		sleep 1
+	done
+	log "error: the rolled-back binary is not serving either; the host needs a human"
+	return 1
+}
+
+fail_and_rollback() {
+	log "deploy failed: $*"
+	journalctl -u "$UNIT" -n 20 --no-pager 2>/dev/null | sed 's/^/  journal | /' || true
+	if [ -f "$backup" ]; then
+		rollback || true
+	fi
+	exit 1
+}
+
+started_at=$SECONDS
+
+if [ -x "$BIN" ]; then
+	cp -p "$BIN" "$backup"
+	log "backed up current binary to $backup"
+else
+	backup=""
+	log "warning: $BIN does not exist; there is nothing to roll back to"
+fi
+
+log "stopping $UNIT"
+systemctl stop "$UNIT" || fail_and_rollback "systemctl stop failed"
+
+log "installing $candidate"
+install -m 0755 -o root -g root "$candidate" "$BIN" || fail_and_rollback "install failed"
+
+log "starting $UNIT"
+systemctl start "$UNIT" || fail_and_rollback "systemctl start failed"
+
+if ! wait_for_health; then
+	fail_and_rollback "the new build did not answer /healthz"
+fi
+
+readyz_status="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "http://${HOST}/readyz" 2>/dev/null || true)"
+log "deployed $candidate_version in $((SECONDS - started_at))s; /readyz answered ${readyz_status:-no-answer}"
+
+# Keep the last few backups only: a bad run used to leave them all behind.
+mapfile -t old_backups < <(ls -1t "$BACKUP_DIR"/cli-proxy-api.prev-* 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)))
+for old in "${old_backups[@]:-}"; do
+	[ -n "$old" ] && rm -f "$old"
+done

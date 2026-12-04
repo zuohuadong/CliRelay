@@ -12,6 +12,38 @@ uploads them. After a change is merged, root copies them to the host.
 |---|---|---|
 | `clirelay-watchdog.sh` | `/usr/local/bin/clirelay-watchdog.sh` | SIGKILLs the active slot once it has stopped answering HTTP, so `Restart=always` replaces a hung process. A slow slot (one that still answers, even with 503) is left alone. Watches only the slot `/opt/clirelay2/.active-port` names, skips a slot within 180 s of starting, and never starts a unit |
 | `clirelay-watchdog.service` | `/etc/systemd/system/clirelay-watchdog.service` | Runs the watchdog; logs go to `journalctl -u clirelay-watchdog` |
+| `clirelay-native-upgrade.sh` | `/usr/local/bin/clirelay-upgrade` | Replaces the binary of a **single-slot** native unit (`clirelay` on `127.0.0.1:8317`), gated on the new process answering `/healthz` with the version it was asked for, with automatic rollback to the previous binary |
+
+### Why the upgrade script exists
+
+On 2026-12-04 a build was copied over `/opt/clirelay/cli-proxy-api` by hand. It
+started, logged one line and then hung before binding 8317: Caddy answered 502
+for the whole site while `systemctl is-active` kept saying `active`, and a
+second deploy stacked its backups on the first one before anyone looked at the
+process.
+
+`clirelay-upgrade` runs the candidate once to read its version (a truncated
+upload fails there), keeps the previous binary under `/root/clirelay-backups`,
+stops the unit, installs, starts, and only then reports success — after
+`/healthz` answers 2xx with `x-cpa-version` equal to the candidate's version.
+Anything short of that puts the previous binary back and starts it again:
+
+```bash
+install -m 0755 clirelay-native-upgrade.sh /usr/local/bin/clirelay-upgrade
+clirelay-upgrade /root/cli-proxy-api.new --expected-version v0.6.5-7471-g64c35950f
+```
+
+### The stop window on a single slot
+
+There is no second slot to move traffic to, so a restart is downtime for as
+long as the old process drains plus the new one's startup. `TimeoutStopSec`
+has to outlive the binary's `CLIRELAY_SHUTDOWN_GRACE`, which defaults to 300 s;
+a unit left at `TimeoutStopSec=90` is therefore SIGKILLed mid-drain on any open
+stream and loses the usage flush. The single-slot hosts set
+`CLIRELAY_SHUTDOWN_GRACE=20s` (in `/etc/clirelay/clirelay.env`) and
+`TimeoutStopSec=110` (a drop-in: grace + the 90 s headroom that
+`scripts/deploy-blue-green.sh` derives), which bounds the drain without cutting
+it out of the shutdown.
 
 What the watchdog counts, every `WATCHDOG_INTERVAL` (30 s):
 

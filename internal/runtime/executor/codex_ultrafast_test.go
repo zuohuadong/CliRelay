@@ -30,7 +30,7 @@ func TestCodexUltrafastPolicy(t *testing.T) {
 		{name: "pass client", policy: "pass", original: `{"service_tier":" UltraFast "}`, want: "ultrafast"},
 		{name: "pass translated body", policy: "pass", want: "ultrafast"},
 		{name: "priority overrides ultrafast", policy: "priority", want: "priority"},
-		{name: "default strips ultrafast"},
+		{name: "default follows the client", want: "ultrafast"},
 		{name: "drop strips ultrafast", policy: "drop"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -62,6 +62,8 @@ func probeAuth(ctx context.Context, svc *managementapitools.Service, cfg *config
 		return probeAntigravity(ctx, svc, auth)
 	case "opencode-go":
 		return probeOpenCodeGo(ctx, svc, auth)
+	case "devin", "cognition":
+		return probeDevin(ctx, svc, auth)
 	default:
 		return probeZAICoding(ctx, svc, auth, zaiCodingQuotaURL(auth))
 	}

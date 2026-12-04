@@ -740,3 +740,38 @@ func TestDevinStreamFramesEachEventAsAnSSEBlock(t *testing.T) {
 		t.Fatalf("stream did not complete: %q", stream)
 	}
 }
+
+// TestDevinClosesOutATurnTheUpstreamCut checks the salvage path: the upstream
+// sends text and then closes without a stop frame. The client keeps the text
+// instead of retrying a reply that will not come again.
+func TestDevinClosesOutATurnTheUpstreamCut(t *testing.T) {
+	resetDevinRefusedDescriptions(t)
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		// Text, then EOF: no stop frame.
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       io.NopCloser(bytes.NewReader(wrapConnectEnvelope(devinTextFrame(t, "partial")))),
+		}, nil
+	}))
+	req := cliproxyexecutor.Request{Model: "swe-2", Payload: []byte(`{"model":"swe-2","stream":true,"input":"ping"}`)}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
+	res, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), req, opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var all strings.Builder
+	for chunk := range res.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream error: %v", chunk.Err)
+		}
+		all.Write(chunk.Payload)
+	}
+	stream := all.String()
+	if !strings.Contains(stream, "partial") {
+		t.Fatalf("the text the upstream sent was lost: %q", stream)
+	}
+	if !strings.Contains(stream, "response.completed") {
+		t.Fatalf("a cut turn must still be closed out: %q", stream)
+	}
+}

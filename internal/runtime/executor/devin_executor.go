@@ -701,6 +701,9 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// arrive is the only way to tell a thinking-only answer from a frame we
 		// cannot decode.
 		var textBytes, thinkingBytes, stops, tools, undecodable, emptyLines int
+		// sawStop marks a turn the upstream finished on purpose. A turn that ends
+		// without one was cut mid-answer.
+		sawStop := false
 		// sawContent marks a stream that produced something the client can read:
 		// text, reasoning or a tool call. Lifecycle events alone (response.created)
 		// are not content, so a stream that died after them can still be reopened
@@ -739,6 +742,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				}
 				if frame.StopReason != 0 {
 					stops++
+					sawStop = true
 				}
 				tools += len(frame.ToolCallDeltas)
 				if frame.Usage != nil {
@@ -820,6 +824,17 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				// events and blames the credential.
 				log.Warnf("devin executor: flushed %d tool call(s) %v but translated %d event(s), %d non-empty (format=%s model=%s)",
 					len(flushedCalls), devinCallNames(flushedCalls), len(lines), nonEmpty, execCtx.SourceFormat.String(), req.Model)
+			}
+		}
+		if sawContent && !sawStop {
+			// The upstream cut the answer mid-flight. Closing it out hands the
+			// client what did arrive; leaving it open costs it five retries on a
+			// reply that is already lost.
+			log.Warnf("devin executor: turn ended without a stop frame after %dB of text (%dB reasoning, %d tool call(s), model=%s); closing it out",
+				textBytes, thinkingBytes, tools, upstream.modelUID)
+			salvage := []byte(`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP","index":0}]}`)
+			for _, payload := range devinSSELines(sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, salvage, &param)) {
+				out <- cliproxyexecutor.StreamChunk{Payload: payload}
 			}
 		}
 		lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, []byte("[DONE]"), &param)

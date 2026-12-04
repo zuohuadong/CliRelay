@@ -268,6 +268,10 @@ func isInvalidRequestSignal(raw string) bool {
 		strings.Contains(signal, "model is not supported"),
 		strings.Contains(signal, "model not supported"),
 		strings.Contains(signal, "not supported when using codex with a chatgpt account"),
+		// The backend names the field it will not take. Our own tier policy writes
+		// it, so this is never a verdict on the credential: retrying it on another
+		// account would only park that one too.
+		strings.Contains(signal, "unsupported service_tier"),
 		// Upstream vision APIs reject undersized images with a stable message.
 		// This is request content, not auth/quota, so failover cannot help.
 		strings.Contains(signal, "below the minimum of") && strings.Contains(signal, "pixels"),

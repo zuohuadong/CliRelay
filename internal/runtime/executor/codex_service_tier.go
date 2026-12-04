@@ -62,11 +62,18 @@ func applyCodexServiceTierPolicyWithGateway(body []byte, originalClientPayload [
 			"service_tier": util.JSONString("priority"),
 		}, nil)
 
-	case "ultrafast", "flex":
+	case "ultrafast":
 		// Keep Ultrafast distinct from priority/Fast.
 		return util.MutateTopLevelObject(body, map[string][]byte{
-			"service_tier": util.JSONString(tierPolicy),
+			"service_tier": util.JSONString("ultrafast"),
 		}, nil)
+
+	case "flex":
+		// Flex is an API billing tier the Codex ChatGPT backend does not have: it
+		// answers {"detail":"Unsupported service_tier: flex"} and the whole turn
+		// fails on a field the account never asked for. Dropping it sends the
+		// request at the tier the account actually runs on.
+		return util.MutateTopLevelObject(body, nil, []string{"service_tier"})
 
 	case "pass", "", "default", "auto", "inherit":
 		// Passthrough client's requested service_tier (if any), normalized:

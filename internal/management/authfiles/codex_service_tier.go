@@ -17,7 +17,8 @@ const (
 //   - "pass": passthrough client-provided service_tier (normalize "fast" -> "priority")
 //   - "priority": force fast/priority tier (always inject service_tier="priority")
 //   - "ultrafast": force ultrafast tier; upstream enforces model/account eligibility
-//   - "flex": force flex tier (always inject service_tier="flex")
+//   - "flex": kept for panel compatibility, but the Codex ChatGPT backend has no
+//     flex tier and refuses it outright, so the field is dropped like "drop"
 //   - "drop": completely strip service_tier from outbound request
 func ValidCodexServiceTier(tier string) bool {
 	switch strings.TrimSpace(strings.ToLower(tier)) {

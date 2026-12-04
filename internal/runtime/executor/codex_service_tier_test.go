@@ -62,13 +62,15 @@ func TestApplyCodexServiceTierPolicy(t *testing.T) {
 		}
 	})
 
-	t.Run("flex forces flex tier", func(t *testing.T) {
+	t.Run("flex is dropped instead of sent", func(t *testing.T) {
+		// The ChatGPT backend answers {"detail":"Unsupported service_tier: flex"},
+		// so a "flex" policy means the field leaves without a tier at all.
 		auth := &cliproxyauth.Auth{
 			Attributes: map[string]string{"codex_service_tier": "flex"},
 		}
 		out := applyCodexServiceTierPolicy(baseBody, nil, auth)
-		if got := gjson.GetBytes(out, "service_tier").String(); got != "flex" {
-			t.Fatalf("expected service_tier=flex, got %q", got)
+		if gjson.GetBytes(out, "service_tier").Exists() {
+			t.Fatalf("expected no service_tier, got %q", gjson.GetBytes(out, "service_tier").String())
 		}
 	})
 
@@ -83,12 +85,12 @@ func TestApplyCodexServiceTierPolicy(t *testing.T) {
 		}
 	})
 
-	t.Run("pass drops the tiers the backend rejects", func(t *testing.T) {
+	t.Run("a flex policy drops whatever the client asked for", func(t *testing.T) {
 		auth := &cliproxyauth.Auth{Metadata: map[string]any{"codex_service_tier": "flex"}}
 		clientBody := []byte(`{"model":"gpt-5.5","service_tier":"scale","input":"hello"}`)
 		out := applyCodexServiceTierPolicy(baseBody, clientBody, auth)
-		if got := gjson.GetBytes(out, "service_tier").String(); got != "flex" {
-			t.Fatalf("expected the forced flex, got %q", got)
+		if gjson.GetBytes(out, "service_tier").Exists() {
+			t.Fatalf("expected no service_tier, got %q", gjson.GetBytes(out, "service_tier").String())
 		}
 	})
 

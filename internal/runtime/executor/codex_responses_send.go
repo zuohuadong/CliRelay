@@ -4,7 +4,21 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
+	"github.com/tidwall/gjson"
 )
+
+// isCodexServiceTierRefusal reports whether an upstream error body refuses the
+// service_tier we sent ("{"detail":"Unsupported service_tier: flex"}"). The tier
+// is written by this gateway's tier policy, so the refusal is about our own
+// body edit and a resend without the field is worth one attempt.
+func isCodexServiceTierRefusal(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	return bytes.Contains(bytes.ToLower(body), []byte("unsupported service_tier"))
+}
 
 // codexInvalidCiphertextCode is the error code the upstream answers with when a
 // replayed reasoning item cannot be decrypted. It is matched as a substring of
@@ -94,6 +108,11 @@ func (e *CodexExecutor) sendCodexResponses(execCtx *ExecutionContext, recorder U
 	peek, err := peekCodexErrorBody(resp)
 	if err != nil || !isCodexCiphertextRefusal(peek) {
 		if err == nil {
+			if isCodexServiceTierRefusal(peek) {
+				if retryResp, ok := e.resendCodexWithoutServiceTier(execCtx, recorder, httpReq, plain, resp, peek, httpClient); ok {
+					return retryResp, nil
+				}
+			}
 			// A 400 that names no error code explains nothing, so the shape of what
 			// was sent is the only evidence there will be of why it was refused.
 			recordCodexUnexplainedBadRequest(execCtx, httpReq, plain, peek, false)
@@ -147,3 +166,41 @@ type codexPeekedBody struct {
 }
 
 func (b *codexPeekedBody) Close() error { return b.closer.Close() }
+
+// resendCodexWithoutServiceTier answers a service_tier refusal by sending the
+// same request once more with the field removed. The tier comes from this
+// gateway's policy, so the model is blamed for an edit the client never asked
+// for; without the retry the account would also be parked as if it had failed.
+//
+// ok is false when there is nothing to strip (the refusal is about something
+// else) or when the resend is itself refused, in which case the caller keeps the
+// original answer.
+func (e *CodexExecutor) resendCodexWithoutServiceTier(execCtx *ExecutionContext, recorder UpstreamRecorder, httpReq *http.Request, plain []byte, resp *http.Response, refusal []byte, httpClient *http.Client) (*http.Response, bool) {
+	if len(plain) == 0 || !gjson.GetBytes(plain, "service_tier").Exists() {
+		return nil, false
+	}
+	stripped := util.MutateTopLevelObject(plain, nil, []string{"service_tier"})
+	if stripped == nil || bytes.Equal(stripped, plain) {
+		return nil, false
+	}
+	logWithRequestID(execCtx.Context).Infof("codex executor: upstream refused service_tier %q; retrying once without it", gjson.GetBytes(plain, "service_tier").String())
+	recorder.RecordResponseMetadata(resp.StatusCode, resp.Header.Clone())
+	recorder.AppendResponseChunk(refusal)
+	_ = resp.Body.Close()
+
+	retry := httpReq.Clone(httpReq.Context())
+	retry.Header.Del("Content-Encoding")
+	setCodexRequestBody(retry, stripped)
+	compressCodexRequest(e.cfg, execCtx.Auth, retry, stripped)
+	recorder.RecordRequest(retry.URL.String(), retry.Method, retry.Header.Clone(), stripped)
+	retryResp, err := httpClient.Do(retry) //nolint:bodyclose // returned to the caller, who owns closing it.
+	if err != nil || retryResp == nil {
+		return nil, false
+	}
+	if retryResp.StatusCode == http.StatusBadRequest {
+		if retryPeek, errPeek := peekCodexErrorBody(retryResp); errPeek == nil {
+			recordCodexUnexplainedBadRequest(execCtx, retry, stripped, retryPeek, true)
+		}
+	}
+	return retryResp, true
+}

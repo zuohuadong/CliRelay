@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 var (
@@ -29,6 +30,36 @@ type AccountConcurrencyLimiter struct {
 	// cluster-wide slot and those taken while cluster counting was down.
 	clustered map[string]int
 	unshared  map[string]int
+	// pressure holds, per auth ID, the slots the upstream's own behaviour has
+	// taken out of the configured limit; see NoteUpstreamPressure.
+	pressure map[string]*upstreamPressure
+}
+
+// Upstream pressure adapts the effective limit to what the account is actually
+// serving. The configured limit is a ceiling, not a target: an upstream that
+// keeps abandoning requests (a Responses stream that closes before it says
+// anything) is being asked for more parallelism than it can take, and every
+// request it abandons costs a client a whole turn. Taking a slot away after an
+// abandonment, and giving one back after a run of healthy turns, settles at the
+// parallelism the upstream sustains instead of at whatever number was typed in.
+const (
+	// pressureRecoveries is how many healthy turns in a row it takes to give one
+	// slot back.
+	pressureRecoveries = 6
+	// pressureRecoverInterval is the least time between two increases. A limit
+	// that moves on every result never settles, and the requests queued behind it
+	// see a moving target.
+	pressureRecoverInterval = 30 * time.Second
+)
+
+// upstreamPressure is the volatility a single account has accumulated.
+type upstreamPressure struct {
+	// reduction is how many slots are taken out of the configured limit.
+	reduction int
+	// successes counts the healthy turns since the last change.
+	successes int
+	// changedAt is when the reduction last moved.
+	changedAt time.Time
 }
 
 // NewAccountConcurrencyLimiter creates a new thread-safe concurrency limiter.
@@ -38,6 +69,7 @@ func NewAccountConcurrencyLimiter() *AccountConcurrencyLimiter {
 		waiters:   make(map[string][]*slotWaiter),
 		clustered: make(map[string]int),
 		unshared:  make(map[string]int),
+		pressure:  make(map[string]*upstreamPressure),
 	}
 }
 
@@ -67,7 +99,7 @@ func (l *AccountConcurrencyLimiter) HasAvailableSlot(auth *Auth) bool {
 	if l == nil || auth == nil {
 		return true
 	}
-	limit := l.effectiveLimit(auth.ConcurrencyLimit())
+	limit := l.EffectiveLimit(auth)
 	if limit <= 0 {
 		return true
 	}
@@ -123,7 +155,7 @@ func (l *AccountConcurrencyLimiter) ReleaseSlot(authID string) {
 		if waiter == nil {
 			break
 		}
-		if limit := l.effectiveLimit(waiter.limitFor(authID)); limit > 0 && current > limit {
+		if limit := l.adaptiveLimitLocked(authID, waiter.limitFor(authID)); limit > 0 && current > limit {
 			break
 		}
 		l.popWaiterLocked(authID)
@@ -154,7 +186,7 @@ func (l *AccountConcurrencyLimiter) FilterAvailableCandidates(candidates []*Auth
 		if c == nil {
 			continue
 		}
-		limit := l.effectiveLimit(c.ConcurrencyLimit())
+		limit := l.adaptiveLimitLocked(c.ID, c.ConcurrencyLimit())
 		inFlight := l.active[c.ID]
 		if limit <= 0 || inFlight < limit {
 			available = append(available, c)
@@ -169,12 +201,90 @@ func (l *AccountConcurrencyLimiter) FilterAvailableCandidates(candidates []*Auth
 	return candidates
 }
 
+// NoteUpstreamPressure records that the upstream abandoned a request and takes
+// one slot out of the account's effective limit, never below one. A caller that
+// does not know the configured limit can pass 0, which leaves the limit alone:
+// an unlimited account has no ceiling to lower.
+func (l *AccountConcurrencyLimiter) NoteUpstreamPressure(authID string, configured int) {
+	if l == nil || authID == "" || configured <= 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	state := l.pressure[authID]
+	if state == nil {
+		state = &upstreamPressure{}
+		l.pressure[authID] = state
+	}
+	state.successes = 0
+	state.changedAt = time.Now()
+	if state.reduction < configured-1 {
+		state.reduction++
+	}
+}
+
+// NoteUpstreamSuccess records a healthy turn and gives one slot back once enough
+// consecutive turns have succeeded and the last change is old enough to have
+// been tested by real traffic.
+func (l *AccountConcurrencyLimiter) NoteUpstreamSuccess(authID string) {
+	if l == nil || authID == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	state := l.pressure[authID]
+	if state == nil || state.reduction <= 0 {
+		return
+	}
+	state.successes++
+	if state.successes < pressureRecoveries || time.Since(state.changedAt) < pressureRecoverInterval {
+		return
+	}
+	state.reduction--
+	state.successes = 0
+	state.changedAt = time.Now()
+	if state.reduction <= 0 {
+		delete(l.pressure, authID)
+	}
+}
+
+// EffectiveLimit reports the limit a request would be measured against right now,
+// 0 meaning unlimited. It is what the configured limit plus upstream pressure
+// add up to, and what an operator needs to see to know why the account feels
+// slower than its setting says.
+func (l *AccountConcurrencyLimiter) EffectiveLimit(auth *Auth) int {
+	if l == nil || auth == nil {
+		return 0
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.adaptiveLimitLocked(auth.ID, auth.ConcurrencyLimit())
+}
+
+// adaptiveLimitLocked applies the upstream-pressure reduction to a configured
+// limit. Callers must hold l.mu.
+func (l *AccountConcurrencyLimiter) adaptiveLimitLocked(authID string, configured int) int {
+	limit := l.effectiveLimit(configured)
+	if limit <= 0 {
+		return limit
+	}
+	state := l.pressure[authID]
+	if state == nil || state.reduction <= 0 {
+		return limit
+	}
+	reduced := limit - state.reduction
+	if reduced < 1 {
+		reduced = 1
+	}
+	return reduced
+}
+
 // tryAcquireLocked takes a slot when the account has room. Callers must hold l.mu.
 func (l *AccountConcurrencyLimiter) tryAcquireLocked(auth *Auth) bool {
 	if auth == nil || auth.ID == "" {
 		return false
 	}
-	limit := l.effectiveLimit(auth.ConcurrencyLimit())
+	limit := l.adaptiveLimitLocked(auth.ID, auth.ConcurrencyLimit())
 	if limit > 0 && l.active[auth.ID] >= limit {
 		return false
 	}

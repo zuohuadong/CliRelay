@@ -292,7 +292,7 @@ func (l *AccountConcurrencyLimiter) saturatedErrorLocked(auth *Auth, waited time
 	return &AccountConcurrencyError{
 		AuthID: auth.ID,
 		Active: l.active[auth.ID],
-		Limit:  l.effectiveLimit(auth.ConcurrencyLimit()),
+		Limit:  l.adaptiveLimitLocked(auth.ID, auth.ConcurrencyLimit()),
 		Waited: waited,
 	}
 }

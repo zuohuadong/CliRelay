@@ -600,7 +600,7 @@ func (l *AccountConcurrencyLimiter) usage(auth *Auth) (inFlight, limit int) {
 	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	limit = l.effectiveLimit(auth.ConcurrencyLimit())
+	limit = l.adaptiveLimitLocked(auth.ID, auth.ConcurrencyLimit())
 	if limit < 0 {
 		limit = 0
 	}

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"sync"
@@ -314,7 +315,10 @@ func (e *DevinExecutor) reopenDevinStream(execCtx *ExecutionContext, auth *clipr
 // devinRetryPause waits before an empty-stream retry: the upstream has just
 // dropped a connection, so an immediate resend tends to be dropped too.
 func devinRetryPause(ctx context.Context, attempt int) {
-	pause := time.Duration(150*(attempt+1)) * time.Millisecond
+	// Jittered: a client that retries a turn five times, multiplied by every
+	// session doing the same, arrives in step. Spreading the resends breaks that
+	// alignment without making any single retry noticeably slower.
+	pause := time.Duration(150*(attempt+1))*time.Millisecond + time.Duration(rand.IntN(200))*time.Millisecond
 	timer := time.NewTimer(pause)
 	defer timer.Stop()
 	select {
@@ -529,6 +533,15 @@ func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	body = execCtx.ApplyPayloadConfig(body, body)
 
 	sentBody, _ := devinFormatBody(body)
+	// One turn at a time per session, exactly as for the streaming path: a
+	// non-streaming turn that collides with the session's running turn makes the
+	// upstream drop one of the two.
+	releaseSession, errSession := acquireDevinSession(execCtx.Context, devinSessionID(authID(auth), body), devinSessionWait)
+	if errSession != nil {
+		reporter.trackFailure(execCtx.Context, &errSession)
+		return cliproxyexecutor.Response{}, errSession
+	}
+	defer releaseSession()
 	var (
 		httpResp *http.Response
 		upstream devinUpstreamRequest
@@ -593,6 +606,19 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	// opens and then dies with only an error in it cannot be retried
 	// transparently once the client already has its headers.
 	sentBody, _ := devinFormatBody(body)
+	// One turn at a time per upstream session: two concurrent turns of the same
+	// session make the upstream drop one of them (see devin_session_gate.go).
+	releaseSession, errSession := acquireDevinSession(execCtx.Context, devinSessionID(authID(auth), body), devinSessionWait)
+	if errSession != nil {
+		reporter.trackFailure(execCtx.Context, &errSession)
+		return nil, errSession
+	}
+	releasedByStream := false
+	defer func() {
+		if !releasedByStream {
+			releaseSession()
+		}
+	}()
 	var (
 		httpResp *http.Response
 		upstream devinUpstreamRequest
@@ -665,6 +691,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	out := make(chan cliproxyexecutor.StreamChunk)
 	go func() {
 		defer close(out)
+		defer releaseSession()
 		defer func() {
 			if errClose := httpResp.Body.Close(); errClose != nil {
 				log.Errorf("devin executor: close response body: %v", errClose)
@@ -868,6 +895,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			out <- cliproxyexecutor.StreamChunk{Payload: payload}
 		}
 	}()
+	releasedByStream = true
 	return &cliproxyexecutor.StreamResult{Headers: resultHeaders, Chunks: out}, nil
 }
 

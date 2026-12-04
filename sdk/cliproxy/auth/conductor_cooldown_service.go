@@ -211,6 +211,10 @@ func (s cooldownService) applySuccessLocked(auth *Auth, result Result, now time.
 		}
 		resetModelState(state, now)
 		updateAggregatedAvailability(auth, now)
+		// A completed turn is the only evidence that the upstream is keeping up
+		// again; the limiter gives the slots back one at a time on the strength of
+		// these (see NoteUpstreamSuccess).
+		s.manager.noteUpstreamSuccess(auth)
 		if !hasModelError(auth, now) {
 			auth.LastError = nil
 			auth.StatusMessage = ""
@@ -293,6 +297,11 @@ func (s cooldownService) applyModelFailureLocked(auth *Auth, result Result, now 
 		}
 		auth.UpdatedAt = now
 		updateAggregatedAvailability(auth, now)
+		// An upstream that keeps cutting replies short is being asked for more
+		// parallelism than it sustains: pace this account below its ceiling until
+		// a run of turns completes. Cooldowns are the wrong tool (the credential
+		// is fine); the limit is the right one.
+		s.manager.noteUpstreamPressure(auth)
 		return
 	}
 

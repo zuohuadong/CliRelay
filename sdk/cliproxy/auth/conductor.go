@@ -351,6 +351,24 @@ func (m *Manager) ConcurrencyLimiter() *AccountConcurrencyLimiter {
 	return m.concurrencyLimiter
 }
 
+// noteUpstreamPressure tells the limiter that the upstream abandoned a request
+// on this account, so the next requests are paced below the configured ceiling.
+func (m *Manager) noteUpstreamPressure(auth *Auth) {
+	if m == nil || m.concurrencyLimiter == nil || auth == nil {
+		return
+	}
+	m.concurrencyLimiter.NoteUpstreamPressure(auth.ID, auth.ConcurrencyLimit())
+}
+
+// noteUpstreamSuccess tells the limiter that a turn on this account completed,
+// which is what gives a slot back after a spell of abandonments.
+func (m *Manager) noteUpstreamSuccess(auth *Auth) {
+	if m == nil || m.concurrencyLimiter == nil || auth == nil {
+		return
+	}
+	m.concurrencyLimiter.NoteUpstreamSuccess(auth.ID)
+}
+
 func (m *Manager) acquireAccountSlot(auth *Auth) (func(), error) {
 	if m == nil || m.concurrencyLimiter == nil || auth == nil {
 		return func() {}, nil

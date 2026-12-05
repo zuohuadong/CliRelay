@@ -110,7 +110,12 @@ func TestMarkResultCooldownFollowsTheUpstreamsHint(t *testing.T) {
 		{name: "503 overload with a hint follows the hint", err: &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
 			headers: retryHeaders("Retry-After", "20"), want: 20 * time.Second},
 		// The only credential serving a model is not parked: the retry has to go
-		// to it anyway, so the pause is a beat, hint or no hint.
+		// to it anyway, so the pause is a beat, hint or no hint. A bare 503 is
+		// the same shape as an overload here: there is nowhere else to send it.
+		{name: "503 without a hint on the sole credential backs off a beat", err: &Error{HTTPStatus: 503, Message: "service unavailable"},
+			want: soleCandidateTransientCooldown, sole: true},
+		{name: "503 with a hint on the sole credential still backs off a beat", err: &Error{HTTPStatus: 503, Message: "service unavailable"},
+			headers: retryHeaders("Retry-After", "30"), want: soleCandidateTransientCooldown, sole: true},
 		{name: "503 overload on the sole credential backs off a beat", err: &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
 			want: soleCandidateTransientCooldown, sole: true},
 		{name: "503 overload with a hint on the sole credential still backs off a beat",

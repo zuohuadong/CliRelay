@@ -359,21 +359,18 @@ func (s cooldownService) applyModelFailureLocked(auth *Auth, result Result, now 
 			// this credential is unhealthy. Parking the model for a full minute
 			// turns a sub-second blip into an outage once every account in a small
 			// pool has been shed, so those back off briefly instead.
-			if isTransientUpstreamOverloadError(result.Error) && s.soleCandidateForModel(auth, result.Model) {
-				// The upstream is shedding load and nothing else serves this
-				// model. A cooldown has nowhere to route the next attempt, so it
-				// only turns the upstream's refusal into a local one: the client
-				// is told no credential is available for a model whose single
-				// account would have answered a second later. Back off for a
-				// beat instead, so the retry that follows reaches the account.
-				state.NextRetryAfter = now.Add(soleCandidateTransientCooldown)
-				break
-			}
 			if quotaCooldownDisabledForAuth(auth) {
 				state.NextRetryAfter = time.Time{}
 			} else if isProxyFailure(result) {
 				// The proxy in front of the upstream failed, not this credential.
 				state.NextRetryAfter = time.Time{}
+			} else if s.soleCandidateForModel(auth, result.Model) {
+				// Nothing else serves this model. A cooldown has nowhere to route
+				// the next attempt, so a minute-long park only turns a transient
+				// 503 into a local outage (observed: swe-2-1's only Devin account
+				// went dark for 60s after an upstream 503 with no Retry-After).
+				// Back off for a beat; the retry has to use this account anyway.
+				state.NextRetryAfter = now.Add(soleCandidateTransientCooldown)
 			} else if wait, ok := upstreamFailureCooldown(result); ok {
 				// The upstream said how long to leave it alone. A capacity
 				// refusal names the client's backoff, not how long this

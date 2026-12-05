@@ -16,6 +16,11 @@
 # the build that was deployed and verified, or the deploy that replaced it
 # announced itself through clirelay-upgrade.
 #
+# The one exception is clirelay-upgrade itself. It installs the candidate and
+# only writes the deploy record after /healthz reports that version, while
+# still holding /run/clirelay-upgrade.lock. Restoring during that window puts
+# the previous build back and makes the health gate roll the deploy back.
+#
 # Deliberately conservative: an unreadable record, a missing release copy, or a
 # record that does not hash-match its own release leaves the binary alone. The
 # guard never blocks a start; the worst case is the old behaviour.
@@ -44,6 +49,21 @@ esac
 
 say() { printf 'clirelay-binary-guard: %s\n' "$*"; }
 
+# upgrade_holds_lock is true only while clirelay-upgrade is inside its critical
+# section. The record still names the previous build until health passes, so
+# this start must keep the candidate the upgrade just installed.
+upgrade_holds_lock() {
+	local lock="${CLIRELAY_LOCK_FILE:-/run/clirelay-upgrade.lock}"
+	[ -e "$lock" ] || return 1
+	command -v flock >/dev/null 2>&1 || return 1
+	exec 8>>"$lock" || return 1
+	if flock -n 8; then
+		flock -u 8
+		return 1
+	fi
+	return 0
+}
+
 if [ "${CLIRELAY_ALLOW_UNVERIFIED_BINARY:-0}" = "1" ] || [ -e "$OVERRIDE" ]; then
 	say "override in place; not checking $BIN"
 	exit 0
@@ -65,6 +85,11 @@ fi
 
 live_version="$("$BIN" --version 2>/dev/null | sed -n 's/^CliRelay Version: *//p' | head -n 1 | cut -d, -f1 || true)"
 say "MISMATCH: $BIN is ${live_version:-<unreadable>} (${live_sha:0:12}), recorded deploy is ${recorded_version:-<unknown>} (${recorded_sha:0:12})"
+
+if upgrade_holds_lock; then
+	say "clirelay-upgrade holds the lock; leaving its candidate in place"
+	exit 0
+fi
 
 if [ "$mode" = "check" ]; then
 	say "a binary that was not deployed by clirelay-upgrade is in place"

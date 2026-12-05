@@ -128,6 +128,33 @@ else
 	fail "a tampered release copy was installed: $(cat "$work/out6")"
 fi
 
+# 8. clirelay-upgrade holds its lock until health passes and the record is
+# rewritten. The candidate must survive that start; otherwise the health gate
+# sees the previous build and rolls the deploy back.
+if command -v flock >/dev/null 2>&1; then
+	setup
+	fake_binary "$bin" "v2-candidate"
+	lock="$work/upgrade.lock"
+	: >"$lock"
+	exec 9>"$lock"
+	if flock -n 9; then
+		export CLIRELAY_LOCK_FILE="$lock"
+		run_guard >"$work/out8" 2>&1
+		status=$?
+		unset CLIRELAY_LOCK_FILE
+		flock -u 9
+		if [ "$status" -eq 0 ] && [ "$(version_of)" = "v2-candidate" ] && grep -q "holds the lock" "$work/out8"; then
+			pass "an in-progress upgrade is not reverted"
+		else
+			fail "an in-progress upgrade was reverted: $(version_of) $(cat "$work/out8")"
+		fi
+	else
+		fail "could not take the test lock"
+	fi
+else
+	printf 'skip an in-progress upgrade is not reverted (flock is not installed)\n'
+fi
+
 # 7. No record at all: the guard stays out of the way.
 rm -f "$state/deployed.json"
 fake_binary "$bin" "v0-foreign"

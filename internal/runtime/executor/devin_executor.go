@@ -536,7 +536,7 @@ func (e *DevinExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	// One turn at a time per session, exactly as for the streaming path: a
 	// non-streaming turn that collides with the session's running turn makes the
 	// upstream drop one of the two.
-	releaseSession, errSession := acquireDevinSession(execCtx.Context, devinSessionID(authID(auth), body), devinSessionWait)
+	releaseSession, errSession := acquireDevinSession(execCtx.Context, devinTurnGateKey(execCtx.Context, authID(auth), req.Payload, body), devinSessionWait)
 	if errSession != nil {
 		reporter.trackFailure(execCtx.Context, &errSession)
 		return cliproxyexecutor.Response{}, errSession
@@ -608,7 +608,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	sentBody, _ := devinFormatBody(body)
 	// One turn at a time per upstream session: two concurrent turns of the same
 	// session make the upstream drop one of them (see devin_session_gate.go).
-	releaseSession, errSession := acquireDevinSession(execCtx.Context, devinSessionID(authID(auth), body), devinSessionWait)
+	releaseSession, errSession := acquireDevinSession(execCtx.Context, devinTurnGateKey(execCtx.Context, authID(auth), req.Payload, body), devinSessionWait)
 	if errSession != nil {
 		reporter.trackFailure(execCtx.Context, &errSession)
 		return nil, errSession

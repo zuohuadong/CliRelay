@@ -3,8 +3,15 @@ package executor
 import (
 	"context"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 )
 
 // Turns of one Devin conversation share an upstream session, and that session is
@@ -56,12 +63,19 @@ func acquireDevinSession(ctx context.Context, sessionID string, wait time.Durati
 	gate.refs++
 	devinSessionGatesMu.Unlock()
 
+	// held is set only after this caller takes the slot. A waiter that times out
+	// or is cancelled still drops its reference, but it must not receive from
+	// the slot: that token belongs to the turn already in flight, and taking it
+	// let the next request of the same session reach the upstream beside it.
+	// The two streams then cut each other down; the one that lost came back
+	// about sixteen seconds later (observed on swe-2-1, one Devin account).
+	held := false
 	release := func() {
-		// Only give the slot back when this caller holds it: the timeout and
-		// cancellation paths release the reference without having taken the slot.
-		select {
-		case <-gate.slot:
-		default:
+		if held {
+			select {
+			case <-gate.slot:
+			default:
+			}
 		}
 		devinSessionGatesMu.Lock()
 		gate.refs--
@@ -78,6 +92,7 @@ func acquireDevinSession(ctx context.Context, sessionID string, wait time.Durati
 	defer timer.Stop()
 	select {
 	case gate.slot <- struct{}{}:
+		held = true
 		return release, nil
 	case <-ctx.Done():
 		release()
@@ -89,6 +104,73 @@ func acquireDevinSession(ctx context.Context, sessionID string, wait time.Durati
 			msg:  "devin: the previous turn of this session is still running; retry when it finishes",
 		}
 	}
+}
+
+// devinTurnGateKey is the lock for one conversation.
+//
+// The upstream session id includes the tool catalog, because the upstream
+// refuses a session whose tools changed. Two turns of one Codex chat often
+// differ by exactly that (a tool description stripped after a refusal, an MCP
+// tool appearing), so locking on the upstream id let both through. The client
+// session id stays put across those turns. Without one, the lock ignores the
+// tool catalog and keeps the conversation's first user turn.
+func devinTurnGateKey(ctx context.Context, authID string, original, translated []byte) string {
+	authID = strings.TrimSpace(authID)
+	if id := devinClientConversationID(ctx, original); id != "" {
+		return authID + "\x00" + id
+	}
+	return devinSessionID(authID, devinBodyWithoutTools(translated))
+}
+
+func devinClientConversationID(ctx context.Context, original []byte) string {
+	for _, path := range []string{
+		"prompt_cache_key",
+		"session_id",
+		"conversation_id",
+		"client_metadata.session_id",
+		"metadata.session_id",
+	} {
+		if id := strings.TrimSpace(gjson.GetBytes(original, path).String()); id != "" {
+			return id
+		}
+	}
+	ginCtx, _ := ctx.Value(util.ContextKeyGin).(*gin.Context)
+	if ginCtx == nil || ginCtx.Request == nil {
+		return ""
+	}
+	for _, header := range []string{
+		"Session-Id",
+		"session_id",
+		"X-Session-Id",
+		"X-Codex-Session-Id",
+		"Thread-Id",
+		"Conversation-Id",
+	} {
+		if id := strings.TrimSpace(ginCtx.GetHeader(header)); id != "" {
+			return id
+		}
+	}
+	raw := strings.TrimSpace(ginCtx.GetHeader("X-Codex-Turn-Metadata"))
+	if raw == "" {
+		return ""
+	}
+	for _, path := range []string{"session_id", "thread_id"} {
+		if id := strings.TrimSpace(gjson.Get(raw, path).String()); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func devinBodyWithoutTools(body []byte) []byte {
+	if !gjson.GetBytes(body, "tools").Exists() {
+		return body
+	}
+	stripped, err := sjson.DeleteBytes(body, "tools")
+	if err != nil || len(stripped) == 0 {
+		return body
+	}
+	return stripped
 }
 
 // devinSessionGateCount reports how many sessions hold a gate. Test-only.

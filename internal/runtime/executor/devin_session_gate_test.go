@@ -97,3 +97,85 @@ func TestAcquireDevinSessionReleasesTheGateWhenIdle(t *testing.T) {
 		t.Fatalf("gates in the map = %d, want %d: an unused session must not stay", got, countBefore)
 	}
 }
+
+func TestAcquireDevinSessionTimeoutDoesNotStealTheSlot(t *testing.T) {
+	ctx := context.Background()
+	release, err := acquireDevinSession(ctx, "session-held", time.Second)
+	if err != nil {
+		t.Fatalf("first acquire: %v", err)
+	}
+	defer release()
+
+	_, errWait := acquireDevinSession(ctx, "session-held", 40*time.Millisecond)
+	if errWait == nil {
+		t.Fatal("the waiter was let in")
+	}
+
+	start := time.Now()
+	_, errThird := acquireDevinSession(ctx, "session-held", 50*time.Millisecond)
+	if errThird == nil {
+		t.Fatal("a timed-out waiter released the turn that is still running")
+	}
+	if waited := time.Since(start); waited < 40*time.Millisecond {
+		t.Fatalf("third acquire returned in %v, the slot looks free", waited)
+	}
+}
+
+func TestAcquireDevinSessionCancelDoesNotStealTheSlot(t *testing.T) {
+	ctx := context.Background()
+	release, err := acquireDevinSession(ctx, "session-cancel", time.Second)
+	if err != nil {
+		t.Fatalf("first acquire: %v", err)
+	}
+	defer release()
+
+	waitCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = acquireDevinSession(waitCtx, "session-cancel", time.Second)
+	}()
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cancelled waiter did not return")
+	}
+
+	_, errThird := acquireDevinSession(ctx, "session-cancel", 40*time.Millisecond)
+	if errThird == nil {
+		t.Fatal("cancelling a waiter released the turn that is still running")
+	}
+}
+
+func TestDevinTurnGateKeyFollowsTheClientSession(t *testing.T) {
+	original := []byte(`{"prompt_cache_key":"thread-7","messages":[{"role":"user","content":"hi"}]}`)
+	withTools := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[{"name":"exec_command","description":"long prose"}]}]}`)
+	stripped := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[{"name":"exec_command"}]}]}`)
+	otherChat := []byte(`{"prompt_cache_key":"thread-8"}`)
+
+	same := devinTurnGateKey(context.Background(), "auth-1", original, withTools)
+	repeat := devinTurnGateKey(context.Background(), "auth-1", original, stripped)
+	if same == "" || same != repeat {
+		t.Fatalf("one client session must share a gate across tool catalogs: %q vs %q", same, repeat)
+	}
+	if other := devinTurnGateKey(context.Background(), "auth-1", otherChat, withTools); other == same {
+		t.Fatal("different client sessions must not share a gate")
+	}
+}
+
+func TestDevinTurnGateKeyIgnoresToolCatalogWithoutAClientSession(t *testing.T) {
+	withTools := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[{"name":"exec_command","description":"long prose"}]}]}`)
+	stripped := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"tools":[{"functionDeclarations":[{"name":"exec_command"}]}]}`)
+	other := []byte(`{"contents":[{"role":"user","parts":[{"text":"other"}]}],"tools":[{"functionDeclarations":[{"name":"exec_command"}]}]}`)
+
+	left := devinTurnGateKey(context.Background(), "auth-1", nil, withTools)
+	right := devinTurnGateKey(context.Background(), "auth-1", nil, stripped)
+	if left == "" || left != right {
+		t.Fatalf("tool prose must not split the conversation gate: %q vs %q", left, right)
+	}
+	if got := devinTurnGateKey(context.Background(), "auth-1", nil, other); got == left {
+		t.Fatal("a different first turn must not reuse the gate")
+	}
+}

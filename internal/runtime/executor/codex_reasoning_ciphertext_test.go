@@ -30,6 +30,18 @@ func reasoningItem(ciphertext string) string {
 	return `{"type":"reasoning","id":"rs_x","summary":[],"encrypted_content":"` + ciphertext + `"}`
 }
 
+func textPart(text string) string {
+	return `{"type":"input_text","text":"` + text + `"}`
+}
+
+func encryptedPart(ciphertext string) string {
+	return `{"type":"encrypted_content","encrypted_content":"` + ciphertext + `"}`
+}
+
+func agentMessage(parts ...string) string {
+	return `{"type":"agent_message","author":"/root/helper","recipient":"/root","content":[` + strings.Join(parts, ",") + `]}`
+}
+
 // responsesWithInput is a Responses request replaying the given items between a
 // user turn and an assistant turn.
 func responsesWithInput(items ...string) string {
@@ -171,6 +183,98 @@ func TestDropCodexReasoningItems(t *testing.T) {
 		odd := `{"type":"message",  "role":"user","content":[{"type":"input_text","text":"a  b  é \"quoted\""}]}`
 		body := []byte(`{"model":"m","input":[` + odd + `,` + reasoningItem(claudeSignaure) + `]}`)
 		got, dropped := dropCodexReasoningItems(body, isForeignCodexCiphertext)
+		if dropped != 1 || !bytes.Contains(got, []byte(odd)) {
+			t.Fatalf("dropped=%d body=%s", dropped, got)
+		}
+	})
+}
+
+// The retry after an invalid_encrypted_content refusal has to reach ciphertext
+// nested in an item's content array, not only top-level reasoning items.
+func TestDropCodexReasoningItemsRemovesNestedCiphertext(t *testing.T) {
+	t.Run("any filter drops the nested part and keeps the text", func(t *testing.T) {
+		body := []byte(responsesWithInput(agentMessage(textPart("hello"), encryptedPart(openAICipherA))))
+		got, dropped := dropCodexReasoningItems(body, anyCodexCiphertext)
+		if dropped != 1 {
+			t.Fatalf("dropped = %d, want 1", dropped)
+		}
+		if !gjson.ValidBytes(got) {
+			t.Fatalf("result is not valid JSON: %s", got)
+		}
+		if types := inputTypes(got); !equalStrings(types, []string{"message", "agent_message", "message", "message"}) {
+			t.Fatalf("input item types = %q, want the agent_message kept", types)
+		}
+		if parts := gjson.GetBytes(got, "input.1.content"); !parts.IsArray() || parts.Get("#").Int() != 1 {
+			t.Fatalf("agent_message content = %s, want the one text part", parts.Raw)
+		}
+		if got := gjson.GetBytes(got, "input.1.content.0.type").String(); got != "input_text" {
+			t.Fatalf("surviving part type = %q, want input_text", got)
+		}
+		if got := gjson.GetBytes(got, "input.1.content.0.text").String(); got != "hello" {
+			t.Fatalf("surviving text = %q, want hello", got)
+		}
+		if got := gjson.GetBytes(got, "input.1.author").String(); got != "/root/helper" {
+			t.Fatalf("the item's other fields were disturbed: %s", got)
+		}
+	})
+
+	t.Run("foreign filter keeps OpenAI nested ciphertext", func(t *testing.T) {
+		body := []byte(responsesWithInput(agentMessage(textPart("hello"), encryptedPart(openAICipherA))))
+		got, dropped := dropCodexReasoningItems(body, isForeignCodexCiphertext)
+		if dropped != 0 || !bytes.Equal(got, body) {
+			t.Fatalf("dropped=%d body=%s", dropped, got)
+		}
+	})
+
+	t.Run("foreign filter drops foreign nested ciphertext", func(t *testing.T) {
+		body := []byte(responsesWithInput(agentMessage(textPart("hello"), encryptedPart(claudeSignaure))))
+		got, dropped := dropCodexReasoningItems(body, isForeignCodexCiphertext)
+		if dropped != 1 {
+			t.Fatalf("dropped = %d, want 1", dropped)
+		}
+		if parts := gjson.GetBytes(got, "input.1.content"); !parts.IsArray() || parts.Get("#").Int() != 1 {
+			t.Fatalf("agent_message content = %s, want the one text part", parts.Raw)
+		}
+		if strings.Contains(string(got), claudeSignaure) {
+			t.Fatalf("foreign ciphertext survived: %s", got)
+		}
+	})
+
+	t.Run("an item left without content is dropped", func(t *testing.T) {
+		body := []byte(responsesWithInput(agentMessage(encryptedPart(claudeSignaure), encryptedPart(geminiSignaure))))
+		got, dropped := dropCodexReasoningItems(body, isForeignCodexCiphertext)
+		if dropped != 2 {
+			t.Fatalf("dropped = %d, want 2", dropped)
+		}
+		if types := inputTypes(got); !equalStrings(types, []string{"message", "message", "message"}) {
+			t.Fatalf("input item types = %q, want the agent_message gone", types)
+		}
+	})
+
+	t.Run("nested ciphertext in any item content is removed", func(t *testing.T) {
+		item := `{"type":"message","role":"user","content":[` + textPart("hello") + `,` + encryptedPart(openAICipherA) + `]}`
+		body := []byte(responsesWithInput(item))
+		got, dropped := dropCodexReasoningItems(body, anyCodexCiphertext)
+		if dropped != 1 {
+			t.Fatalf("dropped = %d, want 1", dropped)
+		}
+		if parts := gjson.GetBytes(got, "input.1.content"); parts.Get("#").Int() != 1 {
+			t.Fatalf("message content = %s, want the one text part", parts.Raw)
+		}
+	})
+
+	t.Run("content that is not an array is left alone", func(t *testing.T) {
+		body := []byte(responsesWithInput(`{"type":"message","role":"user","content":"plain text"}`))
+		got, dropped := dropCodexReasoningItems(body, anyCodexCiphertext)
+		if dropped != 0 || !bytes.Equal(got, body) {
+			t.Fatalf("dropped=%d body=%s", dropped, got)
+		}
+	})
+
+	t.Run("surviving parts keep their exact bytes", func(t *testing.T) {
+		odd := `{"type":"input_text",  "text":"a  b  é \"quoted\""}`
+		body := []byte(responsesWithInput(agentMessage(odd, encryptedPart(openAICipherA))))
+		got, dropped := dropCodexReasoningItems(body, anyCodexCiphertext)
 		if dropped != 1 || !bytes.Contains(got, []byte(odd)) {
 			t.Fatalf("dropped=%d body=%s", dropped, got)
 		}
@@ -466,6 +570,39 @@ func TestCodexRetriesOnceWithoutReasoningWhenUpstreamCannotDecryptIt(t *testing.
 				t.Fatalf("the refused attempt's answer is missing from the log:\n%s", responseLog)
 			}
 		})
+	}
+}
+
+// The retry after an invalid_encrypted_content refusal must also strip the
+// ciphertext Codex nests inside agent_message content parts, or the second
+// attempt is refused for the same reason.
+func TestCodexRetriesWithoutNestedAgentMessageCiphertext(t *testing.T) {
+	agent := agentMessage(textPart("hello"), encryptedPart(openAICipherA))
+	payload := responsesWithInput(reasoningItem(openAICipherB), agent)
+	env := newCodexExecEnv(t, codexLoggingConfig())
+	env.Upstream.respond = answerWithCipherRejectionThenSuccess
+	if _, err := env.Do(t, codexCall{Auth: codexOAuthAuth(), From: "openai-response", Payload: payload}); err != nil {
+		t.Fatalf("the retry should have rescued the request, got %v", err)
+	}
+	calls := env.Upstream.Calls()
+	if len(calls) != 2 {
+		t.Fatalf("upstream saw %d requests, want the original and one retry", len(calls))
+	}
+	first, second := calls[0].Plain(t), calls[1].Plain(t)
+	if !strings.Contains(string(first), openAICipherA) {
+		t.Fatalf("the first attempt lost the nested ciphertext:\n%s", first)
+	}
+	if strings.Contains(string(second), openAICipherA) {
+		t.Fatalf("the retry still replays the agent_message ciphertext:\n%s", second)
+	}
+	if strings.Contains(string(second), openAICipherB) {
+		t.Fatalf("the retry still replays the top-level reasoning ciphertext:\n%s", second)
+	}
+	if types := inputTypes(second); !equalStrings(types, []string{"message", "agent_message", "message", "message"}) {
+		t.Fatalf("retry input items = %q, want the agent_message kept without ciphertext", types)
+	}
+	if parts := gjson.GetBytes(second, "input.1.content"); parts.Get("#").Int() != 1 || parts.Get("0.type").String() != "input_text" {
+		t.Fatalf("retry agent_message content = %s, want only the text part", parts.Raw)
 	}
 }
 

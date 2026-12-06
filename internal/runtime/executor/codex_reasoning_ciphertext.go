@@ -74,6 +74,19 @@ func dropCodexReasoningItems(body []byte, drop func(ciphertext string) bool) ([]
 				return true
 			}
 		}
+		// Codex's inter-agent agent_message items carry the sender's reasoning
+		// as an encrypted_content part inside their content array. That
+		// ciphertext is bound to the account that minted it just like a
+		// reasoning item's, so a retry that only strips top-level reasoning
+		// items still trips over it.
+		raw, removed := dropCodexNestedCiphertextParts(item, drop)
+		if removed > 0 {
+			dropped += removed
+			if len(raw) > 0 {
+				kept = append(kept, raw)
+			}
+			return true
+		}
 		kept = append(kept, []byte(item.Raw))
 		return true
 	})
@@ -94,6 +107,47 @@ func dropCodexReasoningItems(body []byte, drop func(ciphertext string) bool) ([]
 		return body, 0
 	}
 	return updated, dropped
+}
+
+// dropCodexNestedCiphertextParts removes encrypted_content parts nested in an
+// input item's content array. The rewritten item is returned along with the
+// number of parts removed; a nil item means the parts were all it had left.
+func dropCodexNestedCiphertextParts(item gjson.Result, drop func(ciphertext string) bool) ([]byte, int) {
+	content := item.Get("content")
+	if !content.IsArray() {
+		return nil, 0
+	}
+	kept := make([][]byte, 0, 8)
+	removed := 0
+	content.ForEach(func(_, part gjson.Result) bool {
+		ciphertext := part.Get("encrypted_content")
+		if part.Get("type").String() == "encrypted_content" && ciphertext.Type == gjson.String && ciphertext.String() != "" && drop(ciphertext.String()) {
+			removed++
+			return true
+		}
+		kept = append(kept, []byte(part.Raw))
+		return true
+	})
+	if removed == 0 {
+		return nil, 0
+	}
+	if len(kept) == 0 {
+		return nil, removed
+	}
+	rebuilt := make([]byte, 0, len(content.Raw))
+	rebuilt = append(rebuilt, '[')
+	for i, raw := range kept {
+		if i > 0 {
+			rebuilt = append(rebuilt, ',')
+		}
+		rebuilt = append(rebuilt, raw...)
+	}
+	rebuilt = append(rebuilt, ']')
+	updated, err := sjson.SetRawBytes([]byte(item.Raw), "content", rebuilt)
+	if err != nil {
+		return nil, removed
+	}
+	return updated, removed
 }
 
 // dropCodexCompactionItems removes replayed compaction items.

@@ -132,10 +132,18 @@ func TestDropCodexReasoningItems(t *testing.T) {
 		{
 			name:        "reasoning without ciphertext has nothing to refuse",
 			items:       []string{`{"type":"reasoning","id":"rs_1","summary":[]}`, `{"type":"reasoning","id":"rs_2","summary":[],"encrypted_content":""}`, `{"type":"reasoning","id":"rs_3","summary":[],"encrypted_content":null}`, `{"type":"reasoning","id":"rs_4","summary":[],"encrypted_content":7}`},
-			drop:        anyCodexCiphertext,
+			drop:        isForeignCodexCiphertext,
 			wantDropped: 0,
 			wantKept:    []string{"", "", "", "7"},
 			wantTypes:   []string{"message", "reasoning", "reasoning", "reasoning", "reasoning", "message", "message"},
+		},
+		{
+			name:        "any filter drops an empty ciphertext too",
+			items:       []string{`{"type":"reasoning","id":"rs_1","summary":[]}`, `{"type":"reasoning","id":"rs_2","summary":[],"encrypted_content":""}`, `{"type":"reasoning","id":"rs_3","summary":[],"encrypted_content":null}`},
+			drop:        anyCodexCiphertext,
+			wantDropped: 1,
+			wantKept:    []string{"", ""},
+			wantTypes:   []string{"message", "reasoning", "reasoning", "message", "message"},
 		},
 	}
 	for _, tc := range cases {
@@ -627,6 +635,31 @@ func TestCodexRetriesWithoutNestedAgentMessageCiphertext(t *testing.T) {
 	}
 	if parts := gjson.GetBytes(second, "input.1.content"); parts.Get("#").Int() != 1 || parts.Get("0.type").String() != "input_text" {
 		t.Fatalf("retry agent_message content = %s, want only the text part", parts.Raw)
+	}
+}
+
+// A compaction request can be refused for reasoning items whose ciphertext is
+// empty. The up-front filter keeps them (the upstream accepts them alone), so
+// the retry has to be the one that removes them, or the second attempt is
+// refused for the same reason.
+func TestCodexRetriesWithoutEmptyReasoningItems(t *testing.T) {
+	emptyReasoning := `{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"thinking"}],"content":null,"encrypted_content":""}`
+	payload := responsesWithInput(emptyReasoning)
+	env := newCodexExecEnv(t, codexLoggingConfig())
+	env.Upstream.respond = answerWithCipherRejectionThenSuccess
+	if _, err := env.Do(t, codexCall{Auth: codexOAuthAuth(), From: "openai-response", Payload: payload}); err != nil {
+		t.Fatalf("the retry should have rescued the request, got %v", err)
+	}
+	calls := env.Upstream.Calls()
+	if len(calls) != 2 {
+		t.Fatalf("upstream saw %d requests, want the original and one retry", len(calls))
+	}
+	first, second := calls[0].Plain(t), calls[1].Plain(t)
+	if got, want := replayedCiphertexts(first), []string{""}; !equalStrings(got, want) {
+		t.Fatalf("first request replayed %q, want the empty ciphertext kept: %q", got, want)
+	}
+	if types := inputTypes(second); !equalStrings(types, []string{"message", "message", "message"}) {
+		t.Fatalf("retry input items = %q, want the empty reasoning removed", types)
 	}
 }
 

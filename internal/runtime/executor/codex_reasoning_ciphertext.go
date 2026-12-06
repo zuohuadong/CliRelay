@@ -45,7 +45,9 @@ const codexOpenAICiphertextPrefix = "gAAAA"
 var codexEncryptedContentKey = []byte(`"encrypted_content"`)
 
 func isForeignCodexCiphertext(ciphertext string) bool {
-	return !strings.HasPrefix(ciphertext, codexOpenAICiphertextPrefix)
+	// An empty value is not foreign ciphertext; the upstream accepts it, and
+	// dropping it before sending would change histories that are fine as-is.
+	return ciphertext != "" && !strings.HasPrefix(ciphertext, codexOpenAICiphertextPrefix)
 }
 
 func anyCodexCiphertext(string) bool { return true }
@@ -56,6 +58,11 @@ func anyCodexCiphertext(string) bool { return true }
 // The whole item goes, not just its ciphertext field: a reasoning item without
 // ciphertext carries nothing the model can use (summaries are never fed back),
 // and a half-empty one invites the upstream to look it up by id.
+//
+// The predicate decides what an empty `encrypted_content` means: the up-front
+// filter keeps it because the upstream accepts empty values, while the retry
+// filter removes it, because a compaction request can be refused for carrying
+// reasoning items whose ciphertext is empty.
 func dropCodexReasoningItems(body []byte, drop func(ciphertext string) bool) ([]byte, int) {
 	if len(body) == 0 || !bytes.Contains(body, codexEncryptedContentKey) {
 		return body, 0
@@ -69,7 +76,7 @@ func dropCodexReasoningItems(body []byte, drop func(ciphertext string) bool) ([]
 	input.ForEach(func(_, item gjson.Result) bool {
 		if item.Get("type").String() == "reasoning" {
 			ciphertext := item.Get("encrypted_content")
-			if ciphertext.Type == gjson.String && ciphertext.String() != "" && drop(ciphertext.String()) {
+			if ciphertext.Type == gjson.String && drop(ciphertext.String()) {
 				dropped++
 				return true
 			}

@@ -24,7 +24,8 @@ func TestUpstreamOverloadIsRecognisedAsTransient(t *testing.T) {
 }
 
 // Anything that does not name an overload keeps the one-minute cooldown, so the
-// change can only shorten the cases it matches.
+// change can only shorten the cases it matches. The bare 503 is the exception
+// its caller makes (see TestBareServiceUnavailableBacksOffSecondsNotMinutes).
 func TestNonOverloadFailuresStayOnTheLongCooldown(t *testing.T) {
 	others := []*Error{
 		{Message: "upstream exploded"},
@@ -39,6 +40,30 @@ func TestNonOverloadFailuresStayOnTheLongCooldown(t *testing.T) {
 	}
 	if isTransientUpstreamOverloadError(nil) {
 		t.Fatal("nil error must not be classified as an overload")
+	}
+}
+
+// A bare 503 is the overload ChatGPT actually sent on 2026-12-07: no code, no
+// wording, no Retry-After. With a second account in the pool it was parked for
+// a minute, both accounts went dark within three seconds, and the relay spent
+// the next minute refusing requests it could have sent. The status alone takes
+// the short back-off, which keeps the pool inside the selector's optimistic
+// window.
+func TestBareServiceUnavailableBacksOffSecondsNotMinutes(t *testing.T) {
+	auth := &Auth{ID: "a"}
+	now := time.Now().UTC()
+
+	cooldownService{}.applyModelFailureLocked(auth, Result{
+		Model: "gpt-6.2-sol",
+		Error: &Error{HTTPStatus: 503, Message: "service unavailable"},
+	}, now, &resultStateEffects{})
+
+	state := auth.ModelStates["gpt-6.2-sol"]
+	if state == nil {
+		t.Fatal("model state was not recorded")
+	}
+	if got := state.NextRetryAfter.Sub(now); got != transientUpstreamOverloadCooldown {
+		t.Fatalf("NextRetryAfter = %v after now, want %v", got, transientUpstreamOverloadCooldown)
 	}
 }
 

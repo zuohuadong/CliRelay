@@ -384,6 +384,16 @@ func (s cooldownService) applyModelFailureLocked(auth *Auth, result Result, now 
 				state.NextRetryAfter = now.Add(wait)
 			} else if isTransientUpstreamOverloadError(result.Error) {
 				state.NextRetryAfter = now.Add(transientUpstreamOverloadCooldown)
+			} else if statusCode == http.StatusServiceUnavailable {
+				// A 503 is a load-shed by its status: RFC 9110 defines it as a
+				// temporary overload or scheduled maintenance, and the one ChatGPT
+				// sent on 2026-12-07 named nothing else. With a second account in
+				// the pool it was parked for a minute, both accounts went dark
+				// within three seconds, and the relay spent that minute refusing
+				// requests locally ("All credentials ... temporarily unavailable")
+				// although both had quota. A wait the upstream did name is
+				// honoured above, as for any other 5xx.
+				state.NextRetryAfter = now.Add(transientUpstreamOverloadCooldown)
 			} else {
 				state.NextRetryAfter = now.Add(1 * time.Minute)
 			}
@@ -540,7 +550,7 @@ const maxTransientOverloadCooldown = time.Minute
 //
 // Only phrases that name overload count. Anything unrecognised keeps the
 // existing one-minute cooldown, so this can only shorten the cases it matches,
-// never widen them.
+// never widen them. A bare 503 is handled by its caller (see applyModelFailureLocked).
 func isTransientUpstreamOverloadError(err *Error) bool {
 	if err == nil {
 		return false

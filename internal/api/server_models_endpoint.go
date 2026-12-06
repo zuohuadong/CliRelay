@@ -563,9 +563,18 @@ func filterModelsNotInAccountCatalog(tenantID string, models []map[string]interf
 			if id == "" {
 				continue
 			}
-			if _, ok := allowed[id]; !ok {
-				blocked[id] = struct{}{}
+			if _, ok := allowed[id]; ok {
+				continue
 			}
+			// A compatibility alias is registered under the name the client
+			// sends and runs on another model (gpt-6-2-sol on gpt-6.2-sol). It is
+			// callable whenever that model is in the account's catalog.
+			if upstream := strings.ToLower(strings.TrimSpace(info.UpstreamModelID)); upstream != "" && upstream != id {
+				if _, ok := allowed[upstream]; ok {
+					continue
+				}
+			}
+			blocked[id] = struct{}{}
 		}
 	}
 	if len(blocked) == 0 {

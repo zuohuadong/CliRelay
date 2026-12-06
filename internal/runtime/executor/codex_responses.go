@@ -12,12 +12,19 @@ import (
 
 const codexResponsesImageSizeHintPrefix = "Preferred image size: "
 
-func ensureTranslatedCodexModel(body []byte, fallback string) []byte {
-	if strings.TrimSpace(gjson.GetBytes(body, "model").String()) != "" {
+// ensureTranslatedCodexModel makes the upstream body name the model the relay
+// routed to. A Responses client's body carries its own spelling ("gpt-6-2-sol")
+// and no translator sits between it and the Codex backend, so a body left
+// alone would override the alias resolution that chose the account and the
+// upstream name ("gpt-6.2-sol"). When the routed model is unknown the body is
+// left as it is.
+func ensureTranslatedCodexModel(body []byte, model string) []byte {
+	model = strings.TrimSpace(model)
+	if model == "" {
 		return body
 	}
 	return util.MutateTopLevelObject(body, map[string][]byte{
-		"model": util.JSONString(fallback),
+		"model": util.JSONString(model),
 	}, nil)
 }
 

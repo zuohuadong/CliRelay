@@ -72,6 +72,52 @@ func TestCodexExecutorExecutePreservesResponsesImageBridgeModel(t *testing.T) {
 	}
 }
 
+// The routing layer resolves the client's model name before the executor runs
+// (OAuth alias, CC Switch, models[]), and a Responses payload carries the
+// client's own spelling. Nothing sits between the two, so the body has to be
+// told the routed name, or it would override the alias that chose the account.
+func TestCodexExecutorSendsRoutedModelNotPayloadModel(t *testing.T) {
+	var lastBody string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/backend-api/codex/responses" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		body, _ := io.ReadAll(r.Body)
+		lastBody = string(body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"created_at\":1710000002,\"status\":\"completed\",\"output\":[]}}\n\n"))
+	}))
+	defer server.Close()
+
+	executor := NewCodexExecutor(&config.Config{})
+	auth := &cliproxyauth.Auth{
+		ID:       "codex-auth",
+		Provider: "codex",
+		Status:   cliproxyauth.StatusActive,
+		Attributes: map[string]string{
+			"base_url": server.URL + "/backend-api/codex",
+		},
+		Metadata: map[string]any{
+			"access_token": "token",
+			"account_id":   "account-1",
+		},
+	}
+
+	_, err := executor.Execute(context.Background(), auth, cliproxyexecutor.Request{
+		Model:   "gpt-6.2-sol",
+		Payload: []byte(`{"model":"gpt-6-2-sol","input":"hi"}`),
+		Format:  sdktranslator.FromString("openai-response"),
+	}, cliproxyexecutor.Options{
+		SourceFormat: sdktranslator.FromString("openai-response"),
+	})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got := gjson.Get(lastBody, "model").String(); got != "gpt-6.2-sol" {
+		t.Fatalf("upstream model = %q, want the routed gpt-6.2-sol, not the payload's gpt-6-2-sol; body=%s", got, lastBody)
+	}
+}
+
 func TestCodexExecutorExecuteStreamPreservesResponsesImageBridgeModel(t *testing.T) {
 	var lastBody string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

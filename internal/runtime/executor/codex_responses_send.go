@@ -35,6 +35,7 @@ var codexCiphertextRefusalPieces = [][]byte{
 	[]byte("could not be decrypted"),
 	[]byte("could not be verified"),
 	[]byte("decrypted or parsed"),
+	[]byte("could not be decoded"),
 }
 
 // isCodexCiphertextRefusal reports whether an upstream error body is the
@@ -47,7 +48,7 @@ func isCodexCiphertextRefusal(body []byte) bool {
 		return true
 	}
 	lower := bytes.ToLower(body)
-	if !bytes.Contains(lower, []byte("encrypted content")) {
+	if !bytes.Contains(lower, []byte("encrypted content")) && !bytes.Contains(lower, []byte("encrypted function output content")) {
 		return false
 	}
 	for _, piece := range codexCiphertextRefusalPieces {

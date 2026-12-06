@@ -30,6 +30,11 @@ func TestIsCodexCiphertextRefusal(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "function output refusal, message only",
+			body: `{"error":{"message":"Encrypted function output content could not be decrypted or decoded.","type":"invalid_request_error"}}`,
+			want: true,
+		},
+		{
 			name: "a different 400 stays untouched",
 			body: `{"error":{"message":"Invalid request content: A tool_choice was set on the request but no tools were specified.","type":"invalid_request_error"}}`,
 			want: false,

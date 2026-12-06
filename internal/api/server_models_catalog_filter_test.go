@@ -60,3 +60,34 @@ func TestFilterModelsNotInAccountCatalog(t *testing.T) {
 		t.Fatalf("kept = %v, want gpt-6.2-sol, its gpt-6-2-sol alias and the other provider's model", kept)
 	}
 }
+
+// The hyphenated GPT-6.x spellings are routable so old sessions keep working,
+// but a picker should only offer the catalog name each one runs on.
+func TestFilterOutUnlistedCompatAliases(t *testing.T) {
+	models := []map[string]interface{}{
+		{"id": "gpt-6.2-sol"},
+		{"id": "gpt-6-2-sol"},
+		{"id": "gpt-6-1-sol"},
+		{"id": "gpt-6-1-terra"},
+		{"id": "gpt-6-2-astra"},
+		{"id": "gpt-5.6"},
+		{"id": "gpt-5.6-ultra"},
+		{"id": "codex-auto-review"},
+		{"id": "claude-sonnet-4-5"},
+	}
+	got := filterOutUnlistedCompatAliases(models)
+	kept := map[string]bool{}
+	for _, model := range got {
+		kept[model["id"].(string)] = true
+	}
+	for _, hidden := range []string{"gpt-6-2-sol", "gpt-6-1-sol", "gpt-6-1-terra", "gpt-6-2-astra"} {
+		if kept[hidden] {
+			t.Fatalf("%q is a compatibility alias and must not be listed", hidden)
+		}
+	}
+	for _, listed := range []string{"gpt-6.2-sol", "gpt-5.6", "gpt-5.6-ultra", "codex-auto-review", "claude-sonnet-4-5"} {
+		if !kept[listed] {
+			t.Fatalf("%q must stay listed", listed)
+		}
+	}
+}

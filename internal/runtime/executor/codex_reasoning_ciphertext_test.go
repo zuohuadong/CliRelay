@@ -271,6 +271,30 @@ func TestDropCodexReasoningItemsRemovesNestedCiphertext(t *testing.T) {
 		}
 	})
 
+	t.Run("nested ciphertext in a function_call_output output array is removed", func(t *testing.T) {
+		item := `{"type":"function_call_output","call_id":"c1","output":[` + textPart("result") + `,` + encryptedPart(openAICipherA) + `]}`
+		body := []byte(responsesWithInput(item))
+		got, dropped := dropCodexReasoningItems(body, anyCodexCiphertext)
+		if dropped != 1 {
+			t.Fatalf("dropped = %d, want 1", dropped)
+		}
+		if parts := gjson.GetBytes(got, "input.1.output"); parts.Get("#").Int() != 1 || parts.Get("0.type").String() != "input_text" {
+			t.Fatalf("function_call_output output = %s, want the one text part", parts.Raw)
+		}
+	})
+
+	t.Run("a function_call_output left without output is dropped", func(t *testing.T) {
+		item := `{"type":"function_call_output","call_id":"c1","output":[` + encryptedPart(openAICipherA) + `]}`
+		body := []byte(responsesWithInput(item))
+		got, dropped := dropCodexReasoningItems(body, anyCodexCiphertext)
+		if dropped != 1 {
+			t.Fatalf("dropped = %d, want 1", dropped)
+		}
+		if types := inputTypes(got); !equalStrings(types, []string{"message", "message", "message"}) {
+			t.Fatalf("input item types = %q, want the function_call_output gone", types)
+		}
+	})
+
 	t.Run("surviving parts keep their exact bytes", func(t *testing.T) {
 		odd := `{"type":"input_text",  "text":"a  b  é \"quoted\""}`
 		body := []byte(responsesWithInput(agentMessage(odd, encryptedPart(openAICipherA))))

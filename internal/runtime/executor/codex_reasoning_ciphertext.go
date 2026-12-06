@@ -110,44 +110,78 @@ func dropCodexReasoningItems(body []byte, drop func(ciphertext string) bool) ([]
 }
 
 // dropCodexNestedCiphertextParts removes encrypted_content parts nested in an
-// input item's content array. The rewritten item is returned along with the
-// number of parts removed; a nil item means the parts were all it had left.
+// input item's content or output array. The rewritten item is returned along
+// with the number of parts removed; a nil item means the parts were all it had
+// left.
+//
+// Both arrays are checked because the wire shape puts a message's or an
+// agent_message's parts in content and a function_call_output's parts in
+// output. An item whose parts were all encrypted carries nothing the model can
+// read, so it is dropped rather than left behind empty.
 func dropCodexNestedCiphertextParts(item gjson.Result, drop func(ciphertext string) bool) ([]byte, int) {
-	content := item.Get("content")
-	if !content.IsArray() {
-		return nil, 0
-	}
-	kept := make([][]byte, 0, 8)
+	raw := []byte(item.Raw)
 	removed := 0
-	content.ForEach(func(_, part gjson.Result) bool {
-		ciphertext := part.Get("encrypted_content")
-		if part.Get("type").String() == "encrypted_content" && ciphertext.Type == gjson.String && ciphertext.String() != "" && drop(ciphertext.String()) {
-			removed++
-			return true
+	for _, field := range [...]string{"content", "output"} {
+		parts := item.Get(field)
+		if !parts.IsArray() {
+			continue
 		}
-		kept = append(kept, []byte(part.Raw))
-		return true
-	})
+		kept := make([][]byte, 0, 8)
+		removedParts := 0
+		parts.ForEach(func(_, part gjson.Result) bool {
+			ciphertext := part.Get("encrypted_content")
+			if part.Get("type").String() == "encrypted_content" && ciphertext.Type == gjson.String && ciphertext.String() != "" && drop(ciphertext.String()) {
+				removedParts++
+				return true
+			}
+			kept = append(kept, []byte(part.Raw))
+			return true
+		})
+		if removedParts == 0 {
+			continue
+		}
+		removed += removedParts
+		if len(kept) == 0 {
+			next, err := sjson.DeleteBytes(raw, field)
+			if err != nil {
+				return nil, removed
+			}
+			raw = next
+			continue
+		}
+		rebuilt := make([]byte, 0, len(parts.Raw))
+		rebuilt = append(rebuilt, '[')
+		for i, part := range kept {
+			if i > 0 {
+				rebuilt = append(rebuilt, ',')
+			}
+			rebuilt = append(rebuilt, part...)
+		}
+		rebuilt = append(rebuilt, ']')
+		next, err := sjson.SetRawBytes(raw, field, rebuilt)
+		if err != nil {
+			return nil, removed
+		}
+		raw = next
+	}
 	if removed == 0 {
 		return nil, 0
 	}
-	if len(kept) == 0 {
+	if !codexItemHasVisibleParts(raw) {
 		return nil, removed
 	}
-	rebuilt := make([]byte, 0, len(content.Raw))
-	rebuilt = append(rebuilt, '[')
-	for i, raw := range kept {
-		if i > 0 {
-			rebuilt = append(rebuilt, ',')
+	return raw, removed
+}
+
+// codexItemHasVisibleParts reports whether an item still has a content or
+// output array with at least one part.
+func codexItemHasVisibleParts(raw []byte) bool {
+	for _, field := range [...]string{"content", "output"} {
+		if parts := gjson.GetBytes(raw, field); parts.IsArray() && parts.Get("#").Int() > 0 {
+			return true
 		}
-		rebuilt = append(rebuilt, raw...)
 	}
-	rebuilt = append(rebuilt, ']')
-	updated, err := sjson.SetRawBytes([]byte(item.Raw), "content", rebuilt)
-	if err != nil {
-		return nil, removed
-	}
-	return updated, removed
+	return false
 }
 
 // dropCodexCompactionItems removes replayed compaction items.

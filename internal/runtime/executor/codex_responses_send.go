@@ -126,7 +126,7 @@ func (e *CodexExecutor) sendCodexResponses(execCtx *ExecutionContext, recorder U
 	if dropped == 0 && droppedCompaction == 0 {
 		return resp, nil
 	}
-	logWithRequestID(execCtx.Context).Infof("codex executor: upstream rejected replayed ciphertext (invalid_encrypted_content); retrying once without %d reasoning item(s) and %d compaction item(s)", dropped, droppedCompaction)
+	logWithRequestID(execCtx.Context).Infof("codex executor: upstream rejected replayed ciphertext (invalid_encrypted_content); retrying once without %d encrypted item(s)/part(s) and %d compaction item(s)", dropped, droppedCompaction)
 	// Keep the refused attempt in the request log with its answer, so the log
 	// shows why one request went out twice.
 	recorder.RecordResponseMetadata(resp.StatusCode, resp.Header.Clone())

@@ -15,8 +15,8 @@ type CodexExecutorOptions struct {
 	// StreamBootstrapBuffering holds the handshake events of a Codex stream back
 	// until the upstream either produces real output or ends the turn. A
 	// capacity rejection is then still recoverable: nothing has reached the
-	// client, so the request can be retried. Nil means off, which forwards every
-	// event immediately; set true to make capacity rejections retryable.
+	// client, so the request can be retried. Nil means on; set false only when the
+	// deployment needs every handshake event forwarded immediately.
 	StreamBootstrapBuffering *bool `yaml:"stream-bootstrap-buffering,omitempty" json:"stream-bootstrap-buffering,omitempty"`
 
 	// CapacitySameAccountRetries is how many more times the same account may be
@@ -29,7 +29,7 @@ type CodexExecutorOptions struct {
 // until the stream shows real output.
 func (c *SDKConfig) CodexStreamBootstrapBuffering() bool {
 	if c == nil || c.Codex.StreamBootstrapBuffering == nil {
-		return false
+		return true
 	}
 	return *c.Codex.StreamBootstrapBuffering
 }

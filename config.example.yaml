@@ -409,8 +409,8 @@ streaming:
 codex:
   # Hold response.created / response.in_progress until the stream shows real
   # output, so a capacity rejection can be retried before anything reaches the
-  # client. Off by default; the cost is that the client sees the handshake only
-  # once the first output arrives.
+  # client. On by default; set false only when the client must see the handshake
+  # before the first output, at the cost of making capacity rejections fatal.
   stream-bootstrap-buffering: true
   # How many times the same account is asked again after a capacity or overload
   # rejection when no other account can take the turn. Default 2; 0 disables.

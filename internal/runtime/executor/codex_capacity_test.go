@@ -81,14 +81,34 @@ func TestCodexBootstrapBufferingFlushesOnRealOutput(t *testing.T) {
 	}
 }
 
-// bootstrapBufferedConfig turns the opt-in buffering on for a test.
+// bootstrapBufferedConfig enables buffering explicitly for a test.
 func bootstrapBufferedConfig() *config.Config {
 	on := true
 	return &config.Config{SDKConfig: config.SDKConfig{Codex: config.CodexExecutorOptions{StreamBootstrapBuffering: &on}}}
 }
 
-func TestCodexBootstrapBufferingIsOptIn(t *testing.T) {
+func TestCodexBootstrapBufferingIsOnByDefault(t *testing.T) {
 	env := newCodexExecEnv(t, nil)
+	env.Upstream.respond = func(n int, _ codexWireCall) *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(codexCapacityStream)),
+		}
+	}
+
+	out, err := env.Do(t, codexCall{Auth: codexOAuthAuth(), From: "openai-response", Payload: `{"model":"gpt-5.4","stream":true,"input":[]}`, Stream: true})
+	if len(out) != 0 {
+		t.Fatalf("with buffering on by default the handshake must be held back: %q", out)
+	}
+	if err == nil || !isCodexCapacityStatusErr(err) {
+		t.Fatalf("stream error = %v, want a retryable capacity rejection", err)
+	}
+}
+
+func TestCodexBootstrapBufferingCanBeDisabled(t *testing.T) {
+	off := false
+	env := newCodexExecEnv(t, &config.Config{SDKConfig: config.SDKConfig{Codex: config.CodexExecutorOptions{StreamBootstrapBuffering: &off}}})
 	env.Upstream.respond = func(n int, _ codexWireCall) *http.Response {
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -102,7 +122,7 @@ func TestCodexBootstrapBufferingIsOptIn(t *testing.T) {
 		t.Fatalf("expected the capacity rejection")
 	}
 	if !strings.Contains(string(out), "response.created") {
-		t.Fatalf("with buffering off (the default) the handshake must be forwarded at once: %q", out)
+		t.Fatalf("with buffering explicitly off the handshake must be forwarded at once: %q", out)
 	}
 }
 

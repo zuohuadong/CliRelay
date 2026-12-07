@@ -56,6 +56,26 @@ Two 19 features are used in day-to-day operation:
 - Logical replication of sequence values makes it practical to replace the current
   shared-database tunnel between two nodes with per-node databases kept in sync.
 
+## Removing the shared database as a single point of failure
+
+One node serves the gateway and the database both nodes use. That is a single
+point of failure: if that database stops, both nodes stop. The fix is a logical
+replica on the other node, kept current by a subscription to a `FOR ALL TABLES`
+publication, with the gateway still pointed at the shared database until a failure
+needs the switch.
+
+`deploy/public-vps/setup-logical-replica.sh` builds it (publication, `REPLICATION`
+role attribute, schema copy — logical replication does not copy DDL — and the
+subscription), and `deploy/public-vps/failover-to-local-replica.sh` promotes it:
+the script refuses while any table is still copying, detaches the subscription
+even when the publisher is unreachable, reseeds every sequence from its table's
+`max(id)` so a new insert cannot collide with a copied row, then repoints the
+gateway and verifies `readyz`.
+
+PostgreSQL 19 makes this practical: a logical slot can be created at
+`wal_level = replica` without a restart, and sequence values replicate with the
+tables.
+
 ## Validation
 
 Run the repository tests:

@@ -14,6 +14,10 @@ import (
 var ErrModelIDRequired = errors.New("model id is required")
 var ErrAuthGroupRequired = errors.New("auth group is required")
 
+// ErrModelClosedByOwner is returned when a tenant tries to switch on a model
+// the shared-account owner has switched off.
+var ErrModelClosedByOwner = errors.New("model is switched off by the account owner")
+
 // Config contract:
 // - Owner: model config / owner preset / pricing management boundary.
 // - Responsibility: CRUD and response shaping for stored model catalog settings.
@@ -58,6 +62,9 @@ func (s *Service) UpsertModelConfig(payload ModelConfigPayload, originalID, scop
 	if err != nil {
 		if errors.Is(err, modelconfigsettings.ErrModelIDRequired) {
 			return nil, ErrModelIDRequired
+		}
+		if errors.Is(err, modelconfigsettings.ErrModelClosedByOwner) {
+			return nil, ErrModelClosedByOwner
 		}
 		return nil, err
 	}

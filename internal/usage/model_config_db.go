@@ -79,6 +79,7 @@ func ListModelConfigs() []ModelConfigRow { return ListModelConfigsForTenant(syst
 
 // ListModelConfigsForTenant returns tenant model configs with system-catalog inheritance.
 // Business tenants inherit the system tenant's OpenRouter/seed catalog; tenant-owned rows override by model_id.
+// The enable bit is the exception: a model the account owner has switched off stays off.
 func ListModelConfigsForTenant(tenantID string) []ModelConfigRow {
 	tenantID = normalizeTenantID(tenantID)
 	tenantRows := modelConfigStoreForTenant(tenantID).ListModelConfigs()
@@ -87,7 +88,8 @@ func ListModelConfigsForTenant(tenantID string) []ModelConfigRow {
 	}
 
 	systemRows := modelConfigStoreForTenant(systemTenantID).ListModelConfigs()
-	return mergeInheritedModelRows(systemRows, tenantRows, func(row ModelConfigRow) string { return row.ModelID })
+	merged := mergeInheritedModelRows(systemRows, tenantRows, func(row ModelConfigRow) string { return row.ModelID })
+	return clampConfigEnablement(merged, ownerClosedKeys(systemRows))
 }
 
 // ListModelEnabledStatesForTenant is ListModelConfigsForTenant narrowed to
@@ -104,7 +106,8 @@ func ListModelEnabledStatesForTenant(tenantID string) []ModelEnabledState {
 	}
 
 	systemRows := modelConfigStoreForTenant(systemTenantID).ListModelEnabledStates()
-	return mergeInheritedModelRows(systemRows, tenantRows, func(row ModelEnabledState) string { return row.ModelID })
+	merged := mergeInheritedModelRows(systemRows, tenantRows, func(row ModelEnabledState) string { return row.ModelID })
+	return clampEnabledStates(merged, ownerClosedKeysFromStates(systemRows))
 }
 
 // HasDisabledModelConfigsForTenant reports whether the tenant's merged catalog
@@ -159,6 +162,94 @@ func mergeInheritedModelRows[T any](systemRows, tenantRows []T, modelID func(T) 
 	return merged
 }
 
+// OwnerClosedModelIDs returns the models the system tenant, which owns shared
+// accounts, has switched off. A business tenant may turn the owner's open models
+// off and back on, but cannot switch one of these back on. The system tenant
+// is the owner, so the set is empty for it.
+func OwnerClosedModelIDs(tenantID string) map[string]struct{} {
+	if isSystemTenant(tenantID) {
+		return nil
+	}
+	return ownerClosedKeysFromStates(modelConfigStoreForTenant(systemTenantID).ListModelEnabledStates())
+}
+
+func ownerClosed(modelID string) bool {
+	key := strings.ToLower(strings.TrimSpace(modelID))
+	if key == "" {
+		return false
+	}
+	_, off := ownerClosedKeysFromStates(modelConfigStoreForTenant(systemTenantID).ListModelEnabledStates())[key]
+	return off
+}
+
+func ownerClosedKeys(rows []ModelConfigRow) map[string]struct{} {
+	closed := make(map[string]struct{})
+	for _, row := range rows {
+		if row.Enabled {
+			continue
+		}
+		if key := strings.ToLower(strings.TrimSpace(row.ModelID)); key != "" {
+			closed[key] = struct{}{}
+		}
+	}
+	return closed
+}
+
+func ownerClosedKeysFromStates(rows []ModelEnabledState) map[string]struct{} {
+	closed := make(map[string]struct{})
+	for _, row := range rows {
+		if row.Enabled {
+			continue
+		}
+		if key := strings.ToLower(strings.TrimSpace(row.ModelID)); key != "" {
+			closed[key] = struct{}{}
+		}
+	}
+	return closed
+}
+
+func clampConfigEnablement(rows []ModelConfigRow, closed map[string]struct{}) []ModelConfigRow {
+	if len(closed) == 0 {
+		return rows
+	}
+	for i := range rows {
+		if _, off := closed[strings.ToLower(strings.TrimSpace(rows[i].ModelID))]; off {
+			rows[i].Enabled = false
+		}
+	}
+	return rows
+}
+
+func clampEnabledStates(rows []ModelEnabledState, closed map[string]struct{}) []ModelEnabledState {
+	if len(closed) == 0 {
+		return rows
+	}
+	for i := range rows {
+		if _, off := closed[strings.ToLower(strings.TrimSpace(rows[i].ModelID))]; off {
+			rows[i].Enabled = false
+		}
+	}
+	return rows
+}
+
+// WithoutOwnerClosedModels drops models the account owner has switched off, so a
+// business tenant's catalog only offers a switch for models the owner left on.
+// The system tenant sees its own closed models, which is how it switches them back on.
+func WithoutOwnerClosedModels(tenantID string, rows []ModelConfigRow) []ModelConfigRow {
+	closed := OwnerClosedModelIDs(tenantID)
+	if len(closed) == 0 || len(rows) == 0 {
+		return rows
+	}
+	kept := make([]ModelConfigRow, 0, len(rows))
+	for _, row := range rows {
+		if _, off := closed[strings.ToLower(strings.TrimSpace(row.ModelID))]; off {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	return kept
+}
+
 func GetModelConfig(modelID string) (ModelConfigRow, bool) {
 	return GetModelConfigForTenant(systemTenantID, modelID)
 }
@@ -171,6 +262,9 @@ func GetModelConfigForTenant(tenantID, modelID string) (ModelConfigRow, bool) {
 		return ModelConfigRow{}, false
 	}
 	if row, ok := modelConfigStoreForTenant(tenantID).GetModelConfig(modelID); ok {
+		if !isSystemTenant(tenantID) && ownerClosed(modelID) {
+			row.Enabled = false
+		}
 		return row, true
 	}
 	if isSystemTenant(tenantID) {

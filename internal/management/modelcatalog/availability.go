@@ -92,10 +92,14 @@ func (s *Service) ConfiguredAvailability(allowedChannelsRaw, allowedGroupsRaw st
 	configByID, pricingByID := pricingLookupMapsForTenant(s.tenantID)
 	data := make([]map[string]any, 0, len(allModels))
 	activeMetadata := make([]map[string]any, 0, len(allModels))
+	ownerClosed := usage.OwnerClosedModelIDs(s.tenantID)
 	for _, model := range allModels {
 		id, _ := model["id"].(string)
 		id = strings.TrimSpace(id)
 		if id == "" {
+			continue
+		}
+		if _, off := ownerClosed[strings.ToLower(id)]; off {
 			continue
 		}
 		entry := map[string]any{
@@ -479,6 +483,9 @@ func (s *Service) discoverySourceEntries(
 		if !strings.EqualFold(strings.TrimSpace(auth.Provider), provider) {
 			continue
 		}
+		if s != nil && auth.SharedWith(s.tenantID) {
+			continue
+		}
 		clientID := strings.TrimSpace(auth.ID)
 		channel := strings.TrimSpace(auth.ChannelName())
 		label := provider
@@ -843,6 +850,23 @@ func (s *Service) authByID() map[string]*coreauth.Auth {
 	return out
 }
 
+// omitAccountSource hides a credential from the model list's account and channel
+// line. Shared credentials still serve the tenant, but the grantee must not see
+// which account or channel they are. Once the tenant's usable credentials are
+// known, a registry client that is not one of them is hidden too.
+func (s *Service) omitAccountSource(authByID map[string]*coreauth.Auth, auth *coreauth.Auth) bool {
+	if authByID == nil {
+		return false
+	}
+	if auth == nil {
+		return true
+	}
+	if s == nil {
+		return false
+	}
+	return auth.SharedWith(s.tenantID)
+}
+
 func (s *Service) modelSourceEntries(
 	modelRegistry *registry.ModelRegistry,
 	modelID string,
@@ -871,10 +895,14 @@ func (s *Service) modelSourceEntries(
 			continue
 		}
 		clientID := strings.TrimSpace(raw.ClientID)
+		auth := authByID[clientID]
+		if s.omitAccountSource(authByID, auth) {
+			continue
+		}
 		provider := strings.TrimSpace(raw.Provider)
 		channel := ""
 		source := ""
-		if auth := authByID[clientID]; auth != nil {
+		if auth != nil {
 			if provider == "" {
 				provider = strings.TrimSpace(auth.Provider)
 			}

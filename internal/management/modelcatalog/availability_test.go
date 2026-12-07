@@ -371,6 +371,89 @@ func TestConfiguredAvailabilityDoesNotLeakSystemRegistryModelsToOtherTenant(t *t
 	}
 }
 
+func TestSharedAccountModelsHideAccountAndChannel(t *testing.T) {
+	const (
+		tenantID    = "00000000-0000-0000-0000-0000000000aa"
+		sharedID    = "owner-secret-account"
+		ownID       = "tenant-own-account"
+		sharedModel = "shared-only-model"
+		ownModel    = "tenant-own-model"
+		bothModel   = "both-serve-model"
+		ownerEmail  = "owner@example.com"
+	)
+
+	modelRegistry := registry.GetGlobalRegistry()
+	for _, id := range []string{sharedID, ownID} {
+		modelRegistry.UnregisterClient(id)
+	}
+	t.Cleanup(func() {
+		modelRegistry.UnregisterClient(sharedID)
+		modelRegistry.UnregisterClient(ownID)
+	})
+	modelRegistry.RegisterClient(sharedID, "opencode-go", []*registry.ModelInfo{
+		{ID: sharedModel, Object: "model", OwnedBy: "opencode"},
+		{ID: bothModel, Object: "model", OwnedBy: "opencode"},
+	})
+	modelRegistry.RegisterClient(ownID, "opencode-go", []*registry.ModelInfo{
+		{ID: ownModel, Object: "model", OwnedBy: "opencode"},
+		{ID: bothModel, Object: "model", OwnedBy: "opencode"},
+	})
+
+	manager := coreauth.NewManager(nil, nil, nil)
+	if _, err := manager.Register(context.Background(), &coreauth.Auth{
+		ID: sharedID, Provider: "opencode-go", Label: ownerEmail, Status: coreauth.StatusActive,
+	}); err != nil {
+		t.Fatalf("register shared auth: %v", err)
+	}
+	if _, err := manager.Register(context.Background(), &coreauth.Auth{
+		ID: ownID, TenantID: tenantID, Provider: "opencode-go", Label: "Tenant Channel", Status: coreauth.StatusActive,
+	}); err != nil {
+		t.Fatalf("register tenant auth: %v", err)
+	}
+	manager.SetSharedAuthGrants(map[string][]string{sharedID: {tenantID}})
+
+	result := NewForTenant(tenantID, &config.Config{}, manager).ConfiguredAvailability("", "")
+	data, ok := result["data"].([]map[string]any)
+	if !ok {
+		t.Fatalf("data = %#v", result["data"])
+	}
+	byID := map[string]map[string]any{}
+	for _, item := range data {
+		id, _ := item["id"].(string)
+		byID[id] = item
+	}
+	if _, ok := byID[sharedModel]; !ok {
+		t.Fatalf("shared model missing; ids=%v", keysOf(byID))
+	}
+	if sources, _ := byID[sharedModel]["sources"].([]map[string]any); len(sources) != 0 {
+		t.Fatalf("shared-only model sources = %#v, want none", sources)
+	}
+	ownSources, _ := byID[ownModel]["sources"].([]map[string]any)
+	if len(ownSources) != 1 || ownSources[0]["client_id"] != ownID || ownSources[0]["channel"] != "Tenant Channel" {
+		t.Fatalf("own model sources = %#v, want the tenant account and channel", ownSources)
+	}
+	bothSources, _ := byID[bothModel]["sources"].([]map[string]any)
+	if len(bothSources) != 1 || bothSources[0]["client_id"] != ownID {
+		t.Fatalf("shared-and-own sources = %#v, want only the tenant account", bothSources)
+	}
+	for _, item := range data {
+		sources, _ := item["sources"].([]map[string]any)
+		for _, source := range sources {
+			if source["client_id"] == sharedID || source["channel"] == ownerEmail || source["label"] == ownerEmail {
+				t.Fatalf("model %v names the shared account: %#v", item["id"], source)
+			}
+		}
+	}
+}
+
+func keysOf(items map[string]map[string]any) []string {
+	out := make([]string, 0, len(items))
+	for id := range items {
+		out = append(out, id)
+	}
+	return out
+}
+
 func TestFilterModelsByScopesAlwaysScopesToTenantWithoutChannelFilters(t *testing.T) {
 	const (
 		systemModelID = "filter-scope-system-model"

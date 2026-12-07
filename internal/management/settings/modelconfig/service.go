@@ -14,6 +14,10 @@ import (
 var ErrModelIDRequired = errors.New("model id is required")
 var ErrAuthGroupRequired = errors.New("auth group is required")
 
+// ErrModelClosedByOwner rejects a business tenant switching on a model the
+// shared-account owner has switched off.
+var ErrModelClosedByOwner = errors.New("model is switched off by the account owner")
+
 type UpsertConfigInput struct {
 	OriginalID                string
 	Scope                     string
@@ -63,7 +67,8 @@ func NormalizeScope(scope string) string {
 
 func ListConfigs(scope string) []usage.ModelConfigRow { return ListConfigsForTenant("", scope) }
 func ListConfigsForTenant(tenantID, scope string) []usage.ModelConfigRow {
-	return filterRowsByScope(usage.ListModelConfigsForTenant(tenantID), NormalizeScope(scope))
+	rows := usage.WithoutOwnerClosedModels(tenantID, usage.ListModelConfigsForTenant(tenantID))
+	return filterRowsByScope(rows, NormalizeScope(scope))
 }
 
 func ListAllConfigs() []usage.ModelConfigRow { return ListAllConfigsForTenant("") }
@@ -121,6 +126,11 @@ func UpsertConfigForTenant(tenantID string, input UpsertConfigInput) (usage.Mode
 	}
 	if row.ModelID == "" {
 		return usage.ModelConfigRow{}, ErrModelIDRequired
+	}
+	if row.Enabled {
+		if _, off := usage.OwnerClosedModelIDs(tenantID)[strings.ToLower(row.ModelID)]; off {
+			return usage.ModelConfigRow{}, ErrModelClosedByOwner
+		}
 	}
 
 	lookupID := row.ModelID

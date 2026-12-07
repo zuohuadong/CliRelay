@@ -61,6 +61,17 @@ func modelConfigParamID(c *gin.Context) string {
 	return strings.TrimPrefix(strings.TrimSpace(c.Param("id")), "/")
 }
 
+func writeModelConfigSaveError(c *gin.Context, action string, err error) {
+	switch {
+	case errors.Is(err, modelcatalog.ErrModelIDRequired):
+		writeMissingFieldError(c, "id", "请提供非空的模型标识（id）")
+	case errors.Is(err, modelcatalog.ErrModelClosedByOwner):
+		writeError(c, http.StatusForbidden, "model_closed_by_owner", "该模型已由账号属主关闭，当前租户只能开关属主已打开的模型")
+	default:
+		writeInternalError(c, action, err)
+	}
+}
+
 func queryAlias(c *gin.Context, primary, fallback string) string {
 	value := strings.TrimSpace(c.Query(primary))
 	if value == "" && fallback != "" {
@@ -133,11 +144,7 @@ func (h *ModelsHandler) PostModelConfig(c *gin.Context) {
 	before := pricingFingerprints(tenantID, body.ID)
 	saved, err := h.service(c).UpsertModelConfig(body.ModelConfigPayload, "", modelConfigScope(c))
 	if err != nil {
-		if errors.Is(err, modelcatalog.ErrModelIDRequired) {
-			writeMissingFieldError(c, "id", "请提供非空的模型标识（id）")
-			return
-		}
-		writeInternalError(c, "保存模型配置", err)
+		writeModelConfigSaveError(c, "保存模型配置", err)
 		return
 	}
 	queuePricingResyncAfterEdit(tenantID, before, resyncModeFor(body.ResyncHistory))
@@ -157,11 +164,7 @@ func (h *ModelsHandler) PutModelConfig(c *gin.Context) {
 	before := pricingFingerprints(tenantID, body.ID, modelConfigParamID(c))
 	saved, err := h.service(c).UpsertModelConfig(body.ModelConfigPayload, modelConfigParamID(c), modelConfigScope(c))
 	if err != nil {
-		if errors.Is(err, modelcatalog.ErrModelIDRequired) {
-			writeMissingFieldError(c, "id", "请提供非空的模型标识（id）")
-			return
-		}
-		writeInternalError(c, "更新模型配置", err)
+		writeModelConfigSaveError(c, "更新模型配置", err)
 		return
 	}
 	queuePricingResyncAfterEdit(tenantID, before, resyncModeFor(body.ResyncHistory))

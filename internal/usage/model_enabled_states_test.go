@@ -49,9 +49,9 @@ func TestListModelEnabledStatesForTenantMatchesFullListing(t *testing.T) {
 	for modelID, want := range map[string]bool{
 		"sys-off":           false,
 		"sys-on":            true,
-		"sys-off-tenant-on": true,
+		"sys-off-tenant-on": false,
 		"sys-on-tenant-off": false,
-		"case-differs":      true,
+		"case-differs":      false,
 		"tenant-only-off":   false,
 	} {
 		if got, ok := states[modelID]; !ok || got != want {
@@ -60,6 +60,10 @@ func TestListModelEnabledStatesForTenantMatchesFullListing(t *testing.T) {
 	}
 	if _, ok := states["Case-Differs"]; ok {
 		t.Error("system row Case-Differs should be replaced by the tenant's case-differs row")
+	}
+	got, ok := GetModelConfigForTenant(businessTenantID, "sys-off-tenant-on")
+	if !ok || got.Enabled {
+		t.Fatalf("GetModelConfigForTenant(sys-off-tenant-on) = %+v, %v; a tenant cannot switch an owner-closed model back on", got, ok)
 	}
 }
 

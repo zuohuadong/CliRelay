@@ -89,6 +89,12 @@ sub_ssh 'gunzip -c | docker exec -i '"${CONTAINER}"' psql -q -U '"${DB_USER}"' -
 rm -f "$TMP"
 sub_ssh 'docker exec '"${CONTAINER}"' psql -At -U '"${DB_USER}"' -d '"${DB}"' -c "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='"'"'public'"'"' and c.relkind='"'"'r'"'"';"'
 
+echo "== publisher: drop the slot left behind by a replaced replica"
+# The old container took its subscription database with it, so the slot is now
+# inactive and only holds WAL. Dropping it here keeps the new subscription from
+# failing with "replication slot already exists".
+pub_ssh 'su - postgres -c "psql -At -c \"select pg_drop_replication_slot(slot_name) from pg_replication_slots where slot_name = '"'"'"${SUBSCRIPTION}"'"'"' and not active;\""' 2>/dev/null || true
+
 echo "== subscriber: subscription"
 cat > /tmp/setup-subscription.sql <<SQL
 \set ON_ERROR_STOP on

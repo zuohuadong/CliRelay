@@ -375,31 +375,44 @@ func TestRouteTraceMarksAnOptimisticAttempt(t *testing.T) {
 	})
 }
 
-// A bare 503 parks the pool only for the load-shed back-off, so the next
-// request is still tried on the soonest account instead of being refused with
-// "All credentials ... temporarily unavailable": the state production was in on
-// 2026-12-07 with two funded accounts.
-func TestRouteTraceTriesThePoolAfterBareServiceUnavailable(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		exec := &scriptedExecutor{}
-		mgr := newPlainManager(t, exec, "bare-a", "bare-b")
-		start := time.Now()
-		park(mgr, "bare-a", upstreamDown, 0)
-		park(mgr, "bare-b", upstreamDown, 0)
+// An upstream overload parks the pool only for the load-shed back-off, hint or
+// no hint, so the next request is still tried on the soonest account instead
+// of being refused with "All credentials ... temporarily unavailable": the state
+// production was in on 2026-12-07 with two funded accounts, for a bare 503 and
+// for the server_is_overloaded event that ships a ~370s retry-after.
+func TestRouteTraceTriesThePoolAfterAnUpstreamOverload(t *testing.T) {
+	overloaded := &Error{HTTPStatus: http.StatusServiceUnavailable, Message: overloadedUpstreamBody}
+	for _, test := range []struct {
+		name       string
+		failure    *Error
+		retryAfter time.Duration
+	}{
+		{name: "bare 503 without a hint", failure: upstreamDown},
+		{name: "overload event with its own retry-after", failure: overloaded, retryAfter: 373 * time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				exec := &scriptedExecutor{}
+				mgr := newPlainManager(t, exec, "ov-a", "ov-b")
+				start := time.Now()
+				park(mgr, "ov-a", test.failure, test.retryAfter)
+				park(mgr, "ov-b", test.failure, test.retryAfter)
 
-		ctx, rec := tracedContext()
-		if err := execute(mgr, ctx); err != nil {
-			t.Fatalf("Execute: %v", err)
-		}
-		steps := rec.Snapshot().Steps
-		if len(steps) != 1 {
-			t.Fatalf("steps = %+v, want the one attempt", steps)
-		}
-		attempt := steps[0]
-		if attempt.AuthID != "bare-a" || !attempt.Optimistic || attempt.CoolingUntil == nil || !attempt.CoolingUntil.Equal(start.Add(transientUpstreamOverloadCooldown)) {
-			t.Fatalf("attempt = %+v, want an optimistic attempt on bare-a, cooling until %v", attempt, start.Add(transientUpstreamOverloadCooldown))
-		}
-	})
+				ctx, rec := tracedContext()
+				if err := execute(mgr, ctx); err != nil {
+					t.Fatalf("Execute: %v", err)
+				}
+				steps := rec.Snapshot().Steps
+				if len(steps) != 1 {
+					t.Fatalf("steps = %+v, want the one attempt", steps)
+				}
+				attempt := steps[0]
+				if attempt.AuthID != "ov-a" || !attempt.Optimistic || attempt.CoolingUntil == nil || !attempt.CoolingUntil.Equal(start.Add(transientUpstreamOverloadCooldown)) {
+					t.Fatalf("attempt = %+v, want an optimistic attempt on ov-a, cooling until %v", attempt, start.Add(transientUpstreamOverloadCooldown))
+				}
+			})
+		})
+	}
 }
 
 // When the request has failed on every account, its last pass lists them as

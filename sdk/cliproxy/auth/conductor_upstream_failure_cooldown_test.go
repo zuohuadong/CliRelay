@@ -108,8 +108,11 @@ func TestMarkResultCooldownFollowsTheUpstreamsHint(t *testing.T) {
 			want: transientUpstreamOverloadCooldown},
 		{name: "503 overload without a hint keeps its short pause", err: &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
 			want: 5 * time.Second},
-		{name: "503 overload with a hint follows the hint", err: &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
-			headers: retryHeaders("Retry-After", "20"), want: 20 * time.Second},
+		// An overload's hint is the client's backoff, not this credential's park:
+		// every account draws the same answer, so it is bounded to the short
+		// pause and the pool stays inside the selector's optimistic window.
+		{name: "503 overload hint is bounded to the short pause", err: &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
+			headers: retryHeaders("Retry-After", "20"), want: transientUpstreamOverloadCooldown},
 		// The only credential serving a model is not parked: the retry has to go
 		// to it anyway, so the pause is a beat, hint or no hint. A bare 503 is
 		// the same shape as an overload here: there is nowhere else to send it.
@@ -417,7 +420,9 @@ func TestUpdateReleasesA529CooldownWhenChannelTurnsCoolingOff(t *testing.T) {
 // ChatGPT answers a busy fleet with server_is_overloaded and ships the client's
 // retry-after (~370s) inside the error event. Every account would draw the same
 // answer, so obeying that figure per credential would empty a small pool for six
-// minutes; the park is bounded while the client still receives the real number.
+// minutes, and a minute-long bound still emptied a two-account pool on
+// 2026-12-07; the park is the load-shed back-off while the client still
+// receives the real number.
 func TestMarkResultOverloadHintIsBoundedForCapacity(t *testing.T) {
 	setGlobalCoolingDisabled(t, false)
 	m := NewManager(nil, nil, nil)
@@ -428,5 +433,5 @@ func TestMarkResultOverloadHintIsBoundedForCapacity(t *testing.T) {
 	overloaded := &Error{HTTPStatus: http.StatusServiceUnavailable, Code: "server_is_overloaded",
 		Message: `{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."}}`}
 	failWith(m, "relay", "glm-5", overloaded, retryHeaders("Retry-After", "373"), nil)
-	assertParkedFor(t, m, "relay", "glm-5", before, maxTransientOverloadCooldown)
+	assertParkedFor(t, m, "relay", "glm-5", before, transientUpstreamOverloadCooldown)
 }

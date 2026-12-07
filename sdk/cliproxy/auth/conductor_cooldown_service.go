@@ -377,9 +377,14 @@ func (s cooldownService) applyModelFailureLocked(auth *Auth, result Result, now 
 				// credential must stay out: every account would draw the same
 				// answer, and the figure an overloaded fleet ships (Codex sends
 				// ~370s) would empty a small pool for six minutes. Bound that
-				// case; ordinary 5xx hints are still followed.
+				// case to the load-shed back-off, which keeps the pool inside
+				// the selector's optimistic window: observed on 2026-12-07 with
+				// a two-account pool, a 60s bound still let both accounts go dark
+				// and the client give up on "All credentials ... unavailable"
+				// before the first park ended. Ordinary 5xx hints are still
+				// followed.
 				if isTransientUpstreamOverloadError(result.Error) {
-					wait = min(wait, maxTransientOverloadCooldown)
+					wait = min(wait, transientUpstreamOverloadCooldown)
 				}
 				state.NextRetryAfter = now.Add(wait)
 			} else if isTransientUpstreamOverloadError(result.Error) {
@@ -535,10 +540,6 @@ const maxRequestWaitTotal = 150 * time.Second
 // transient failure when no other credential serves it. Just long enough not to
 // spin: the next attempt has to go to this same credential anyway.
 const soleCandidateTransientCooldown = time.Second
-
-// maxTransientOverloadCooldown bounds a wait an overloaded fleet published for
-// itself. It is the client's retry-after, not a statement about this credential.
-const maxTransientOverloadCooldown = time.Minute
 
 // isTransientUpstreamOverloadError reports whether a 5xx describes the provider
 // shedding load rather than a fault attributable to this credential.

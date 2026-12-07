@@ -257,6 +257,25 @@ func TestBuildDevinPromptRequestReadsGeminiBody(t *testing.T) {
 	}
 }
 
+func TestBuildDevinPromptRequestReadsResponsesToolSchema(t *testing.T) {
+	body := []byte(`{
+		"contents":[{"role":"user","parts":[{"text":"run it"}]}],
+		"tools":[{"functionDeclarations":[{
+			"name":"exec_command",
+			"description":"Runs a command in a PTY",
+			"parametersJsonSchema":{"type":"OBJECT","properties":{"cmd":{"type":"STRING"}},"required":["cmd"]}
+		}]}]
+	}`)
+
+	parsed := buildDevinPromptRequest(body)
+	if len(parsed.Tools) != 1 {
+		t.Fatalf("tools = %d, want 1", len(parsed.Tools))
+	}
+	if got := string(parsed.Tools[0].Parameters); !strings.Contains(got, `"cmd"`) {
+		t.Fatalf("tool parameters = %s, want the responsesJsonSchema properties", got)
+	}
+}
+
 // devinTestAuth returns a credential the executor can read without any store.
 func devinTestAuth(baseURL string) *cliproxyauth.Auth {
 	return &cliproxyauth.Auth{

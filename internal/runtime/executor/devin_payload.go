@@ -176,6 +176,12 @@ func geminiToolsToDevin(body []byte) []devinTool {
 			parameters := []byte("{}")
 			if schema := decl.Get("parameters"); schema.Exists() {
 				parameters = []byte(schema.Raw)
+			} else if schema := decl.Get("parametersJsonSchema"); schema.Exists() {
+				// The Responses-to-Gemini translator writes the OpenAI tool
+				// schema under parametersJsonSchema. Gemini-native bodies use
+				// parameters; read either so the model sees the arguments it
+				// is allowed to send.
+				parameters = []byte(schema.Raw)
 			}
 			out = append(out, devinTool{
 				Name:        name,

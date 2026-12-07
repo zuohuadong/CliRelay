@@ -39,6 +39,23 @@ docker compose up -d --force-recreate clirelay-updater
 
 After that transition, the management panel receives real updater snapshots and can recover after API-container restarts or temporary SSE disconnects.
 
+## PostgreSQL 19
+
+The public nodes run PostgreSQL 19 (PGDG) as of 2026-12: `pg_upgradecluster -m
+link` from the distribution's 17 keeps the outage to seconds, and
+`deploy/public-vps/postgres-19-tuning.sql` applies the settings a
+gateway-and-database-on-one-machine deployment needs (shared buffers, NVMe costs,
+zstd WAL, lz4 TOAST, parallel autovacuum).
+
+Two 19 features are used in day-to-day operation:
+
+- `REPACK (CONCURRENTLY) public.request_logs` reclaims the space a large prune
+  leaves behind without blocking writes (rows removed, then re-imported, leave the
+  table several gigabytes larger than its live set). It is not `REPACK ... TABLE`,
+  which is a syntax error.
+- Logical replication of sequence values makes it practical to replace the current
+  shared-database tunnel between two nodes with per-node databases kept in sync.
+
 ## Validation
 
 Run the repository tests:

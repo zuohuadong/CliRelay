@@ -109,7 +109,7 @@ fi
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 # Standalone container on the compose network, with the alias the gateway's DSN
 # expects, so nothing else in the compose file has to change.
-docker run -d --name "$CONTAINER" --network "$NETWORK" --network-alias postgres   -e POSTGRES_DB="$DB" -e POSTGRES_USER="$USER_NAME" -e POSTGRES_PASSWORD="$LOCAL_PASSWORD"   -v "$PROJECT_DIR/postgres-data-restore:/var/lib/postgresql"   postgres:18-alpine >/dev/null
+docker run -d --name "$CONTAINER" --network "$NETWORK" --network-alias postgres   -e POSTGRES_DB="$DB" -e POSTGRES_USER="$USER_NAME" -e POSTGRES_PASSWORD="$LOCAL_PASSWORD"   -v "$PROJECT_DIR/postgres-data-restore:/var/lib/postgresql"   postgres:19-alpine >/dev/null
 
 for _ in $(seq 1 60); do
   sleep 2

@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	managementauthfiles "github.com/router-for-me/CLIProxyAPI/v6/internal/management/authfiles"
 	antigravityprovider "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/antigravity"
@@ -67,6 +67,10 @@ func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (s
 }
 
 func (h *Handler) saveTenantTokenRecord(ctx context.Context, tenantID string, record *coreauth.Auth) (string, error) {
+	return h.saveTenantTokenRecordWithExchangeProxy(ctx, tenantID, record, "", false)
+}
+
+func (h *Handler) saveTenantTokenRecordWithExchangeProxy(ctx context.Context, tenantID string, record *coreauth.Auth, exchangeProxyURL string, checkProxyMismatch bool) (string, error) {
 	if h == nil || h.cfg == nil || record == nil {
 		return "", fmt.Errorf("auth record is unavailable")
 	}
@@ -95,14 +99,28 @@ func (h *Handler) saveTenantTokenRecord(ctx context.Context, tenantID string, re
 	}
 	record.Attributes["path"] = managementauthfiles.TenantFilePath(h.cfg.AuthDir, tenantID, name)
 
+	// Inherit operator-managed settings (proxy binding, tags, concurrency,
+	// Codex options, etc.) from any existing credential for the same physical
+	// account before persisting, and collect older filename aliases (such as a
+	// previous plan-typed Codex file) to clean up once the new record is saved.
+	replacementPlan := managementauthfiles.FindReauthReplacementPlan(h.authManager, tenantID, record)
+	managementauthfiles.ApplyReauthOperationalInheritance(record, replacementPlan)
+	if checkProxyMismatch {
+		h.recordReauthProxyMismatch(tenantID, record, replacementPlan, exchangeProxyURL)
+	}
+
 	// A login creates or replaces the credential outright (see
 	// coreauth.WithCredentialCreate); single-node stores ignore the mark.
-	savedPath, err := h.authFileRepository().Save(coreauth.WithCredentialCreate(ctx), record)
+	createCtx := coreauth.WithCredentialCreate(ctx)
+	savedPath, err := h.authFileRepository().Save(createCtx, record)
 	if err != nil {
 		return "", err
 	}
 	if h.authManager != nil {
-		runtimeCtx := coreauth.WithSkipPersist(ctx)
+		// Propagate WithCredentialCreate to Manager.Update so stale 401
+		// cooldowns, StatusError, and old OAuth health from the previous token
+		// are cleared immediately on re-login.
+		runtimeCtx := coreauth.WithSkipPersist(createCtx)
 		if _, exists := h.authManager.GetByID(record.ID); exists {
 			_, err = h.authManager.Update(runtimeCtx, record)
 		} else {
@@ -112,6 +130,7 @@ func (h *Handler) saveTenantTokenRecord(ctx context.Context, tenantID string, re
 			return "", fmt.Errorf("register tenant auth record: %w", err)
 		}
 	}
+	h.cleanupSupersededReauthAliases(ctx, tenantID, record, replacementPlan.SupersededAliases)
 	return savedPath, nil
 }
 
@@ -133,30 +152,44 @@ func oauthProxyIDFromRequest(c *gin.Context) string {
 }
 
 func (h *Handler) resolveOAuthProxyURL(c *gin.Context) string {
-	proxyID := oauthProxyIDFromRequest(c)
-	if proxyID == "" {
+	resolved, err := h.resolveOAuthProxyStrict(c)
+	if err != nil {
 		return ""
 	}
-	return h.resolveTenantProxyURL(effectiveTenantID(c), proxyID)
+	return resolved
 }
 
-// urlCredentials matches the user:password part of a URL, such as a proxy's.
-var urlCredentials = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"']+@`)
-
-// oauthStartFailure is the body of a login that could not start: the code, and
-// the cause as message, which the panel shows as "code: cause". The code alone
-// hid a global proxy that refused its credentials on 2026-11-09: every Grok
-// login answered "failed to generate authorization url" and nothing more, while
-// the log said "socks connect tcp …: username/password authentication failed".
-// The cause keeps what the operator acts on (the URL, the proxy's host:port,
-// the upstream's words); credentials in any URL are left out.
-func oauthStartFailure(code string, err error) gin.H {
-	body := gin.H{"error": code}
+// oauthStartFailure is the body of a login that could not start: keeps the
+// legacy "error" field for backwards compatibility while attaching a precise
+// classified "code", sanitized "error_summary", "detail", and "suggestion".
+// Credentials in any URL, header, cookie, or token are always redacted.
+func oauthStartFailure(legacyCode string, err error) gin.H {
+	body := gin.H{"error": legacyCode}
 	if err == nil {
 		return body
 	}
-	if reason := strings.TrimSpace(urlCredentials.ReplaceAllString(err.Error(), "${1}***@")); reason != "" {
-		body["message"] = reason
+	sanitized := errclassify.SanitizeText(err.Error())
+	classified := errclassify.Classify(err, errclassify.Context{})
+	if classified.Code != "" {
+		body["code"] = classified.Code
+	}
+	if classified.Summary != "" {
+		body["error_summary"] = classified.Summary
+	}
+	if classified.Suggestion != "" {
+		body["suggestion"] = classified.Suggestion
+	}
+	if sanitized != "" {
+		body["detail"] = sanitized
+		if classified.Summary != "" && !strings.Contains(classified.Summary, sanitized) {
+			body["message"] = classified.Summary + "（" + sanitized + "）"
+		} else if classified.Summary != "" {
+			body["message"] = classified.Summary
+		} else {
+			body["message"] = sanitized
+		}
+	} else if classified.Summary != "" {
+		body["message"] = classified.Summary
 	}
 	return body
 }
@@ -213,12 +246,17 @@ func (h *Handler) tenantOAuthBindings(c *gin.Context) (
 
 func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)
+	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
 	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
 
 	result, err := claudeprovider.StartOAuthLogin(ctx, claudeprovider.OAuthLoginOptions{
 		AuthDir:  authDir,
 		Config:   h.cfg,
-		ProxyURL: h.resolveOAuthProxyURL(c),
+		ProxyURL: proxyURL,
 		WebUI:    isWebUIRequest(c),
 		// callback_mode=code: Anthropic's page shows the code to paste back, so a
 		// remote panel never sends the browser to a localhost it cannot open.
@@ -301,12 +339,32 @@ func (h *Handler) RequestGeminiCLIToken(c *gin.Context) {
 
 func (h *Handler) RequestCodexToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)
-	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
+	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
+	tenantID := effectiveTenantID(c)
+	codexCfg := h.tenantRuntimeConfig(tenantID)
+	if codexCfg == nil {
+		codexCfg = h.cfg
+	}
+	effectiveExchangeProxy := resolveEffectiveOAuthExchangeProxy(codexCfg, proxyURL)
+	authDir, _, registerSession, completeProvider := h.tenantOAuthBindings(c)
+	proxyID := oauthProxyIDFromRequest(c)
+	saveRecord := func(saveCtx context.Context, record *coreauth.Auth) (string, error) {
+		managementauthfiles.BindProxyID(record, proxyID)
+		return h.saveTenantTokenRecordWithExchangeProxy(saveCtx, tenantID, record, effectiveExchangeProxy, true)
+	}
+	existing := h.findTenantAuthByFileName(tenantID, oauthReauthFileFromRequest(c))
+	userAgent, originator := usage.ResolveCodexAccountClientIdentity(codexCfg, existing)
 
 	result, err := codexprovider.StartOAuthLogin(ctx, codexprovider.OAuthLoginOptions{
 		AuthDir:             authDir,
-		Config:              h.cfg,
-		ProxyURL:            h.resolveOAuthProxyURL(c),
+		Config:              codexCfg,
+		ProxyURL:            proxyURL,
+		UserAgent:           userAgent,
+		Originator:          originator,
 		WebUI:               isWebUIRequest(c),
 		CallbackPort:        codexCallbackPort,
 		CallbackTarget:      h.managementCallbackURL,
@@ -343,12 +401,17 @@ func (h *Handler) RequestCodexToken(c *gin.Context) {
 
 func (h *Handler) RequestAntigravityToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)
+	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
 	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
 
 	result, err := antigravityprovider.StartOAuthLogin(ctx, antigravityprovider.OAuthLoginOptions{
 		AuthDir:             authDir,
 		Config:              h.cfg,
-		ProxyURL:            h.resolveOAuthProxyURL(c),
+		ProxyURL:            proxyURL,
 		WebUI:               isWebUIRequest(c),
 		CallbackTarget:      h.managementCallbackURL,
 		WaitCallback:        WaitOAuthCallbackFile,
@@ -431,12 +494,17 @@ func (h *Handler) RequestKimiToken(c *gin.Context) {
 
 func (h *Handler) RequestXAIToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)
+	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
 	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
 
 	result, err := xaiprovider.StartOAuthLogin(ctx, xaiprovider.OAuthLoginOptions{
 		AuthDir:             authDir,
 		Config:              h.cfg,
-		ProxyURL:            h.resolveOAuthProxyURL(c),
+		ProxyURL:            proxyURL,
 		WebUI:               isWebUIRequest(c),
 		UsingAPI:            queryBool(c, "using_api"),
 		CallbackTarget:      h.managementCallbackURL,
@@ -554,7 +622,11 @@ func (h *Handler) RequestIFlowCookieToken(c *gin.Context) {
 			log.WithError(err).Error("iflow cookie login failed to save tokens")
 			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "code": "save_tokens_failed", "error": "保存 iFlow 认证凭据失败，请检查服务器存储权限或磁盘空间"})
 		default:
-			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "code": "iflow_cookie_auth_failed", "error": fmt.Sprintf("iFlow Cookie 登录校验失败：%s", err.Error())})
+			c.JSON(http.StatusBadRequest, gin.H{
+				"status": "error",
+				"code":   "iflow_cookie_auth_failed",
+				"error":  fmt.Sprintf("iFlow Cookie 登录校验失败：%s", errclassify.SanitizeText(err.Error())),
+			})
 		}
 		return
 	}
@@ -604,7 +676,13 @@ func (h *Handler) GetAuthStatus(c *gin.Context) {
 		return
 	}
 	if status != "" {
-		c.JSON(http.StatusOK, gin.H{"status": "error", "error": status})
+		classified := errclassify.ClassifyText("", status, errclassify.Context{})
+		c.JSON(http.StatusOK, gin.H{
+			"status":        "error",
+			"code":          classified.Code,
+			"error":         errclassify.SanitizeText(status),
+			"error_summary": classified.Summary,
+		})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "wait"})

@@ -41,6 +41,7 @@ func (h *BaseAPIHandler) StartStreamWithAuthManager(ctx context.Context, handler
 	// before the first byte, so a virtual model's members share one guard.
 	ctx, guard := newReplyGuard(ctx, modelName)
 	ctx, waits := h.startStreamWaits(ctx, alt)
+	defer waits.handOver()
 	if plan := virtualModelPlanFor(ctx, modelName); plan != nil {
 		return h.startVirtualModelStream(ctx, waits, guard, plan, handlerType, rawJSON, alt)
 	}
@@ -217,12 +218,18 @@ func forwardStreamWithBootstrapRetry(
 	if failover != nil && failover.h != nil && failover.h.Cfg != nil {
 		maxSameAccountRetries = failover.h.Cfg.CodexCapacitySameAccountRetries()
 	}
+	// Upstream holds preamble and terminal-error frames back until it knows the
+	// turn will not be retried, so a failed bootstrap does not leak them.
+	preamble := newResponsesBootstrapBuffer(handlerType)
 
 outer:
 	for {
 		for {
 			chunk, ok := recvStreamChunk(ctx, chunks)
 			if !ok {
+				if !sentPayload {
+					_ = preamble.flushAll(ctx, dataChan)
+				}
 				return
 			}
 			if chunk.Err != nil {
@@ -233,13 +240,14 @@ outer:
 					// that could run another member starts with that one.
 					modelcapacity.Mark(retry.req.Model, time.Now())
 				}
-				// Safe bootstrap recovery: if the upstream fails before any payload bytes are sent,
-				// retry on another account (the failover excludes every account that already
-				// failed this request, so the candidate count bounds the retries too).
+				// Safe bootstrap recovery: if the upstream fails before any substantive payload
+				// bytes are sent, retry on another account (the failover excludes every account
+				// that already failed this request, so the candidate count bounds the retries too).
 				if !sentPayload && bootstrapRetries < maxBootstrapRetries && bootstrapEligibleStreamErr(streamErr) {
 					bootstrapRetries++
 					retryResult, retryErr := failover.retry(ctx, retry.providers, retry.req, retry.opts, streamErr, bootstrapRetries, maxBootstrapRetries)
 					if retryErr == nil {
+						preamble.reset()
 						if passthroughHeadersEnabled {
 							replaceHeader(upstreamHeaders, FilterUpstreamHeaders(retryResult.Headers))
 						}
@@ -256,6 +264,7 @@ outer:
 				if !sentPayload && next != nil {
 					member, msg := next(streamErr)
 					if member != nil {
+						preamble.reset()
 						if passthroughHeadersEnabled {
 							replaceHeader(upstreamHeaders, FilterUpstreamHeaders(member.result.Headers))
 						}
@@ -266,7 +275,7 @@ outer:
 					}
 					memberLeftMsg = msg
 				}
-				// No member and no other account could take the turn. A capacity
+				// No member and no other account could take the turn: a capacity
 				// rejection is model-scoped and short-lived, so asking the same
 				// account again after a pause is what the client would have done
 				// by hand.
@@ -287,6 +296,9 @@ outer:
 						streamErr = sameErr
 					}
 				}
+				if !sentPayload && shouldPreserveTerminalFramesOnFinalError(ctx, streamErr) {
+					_ = preamble.flushAll(ctx, dataChan)
+				}
 				if memberLeftMsg != nil {
 					_ = sendStreamErr(ctx, errChan, memberLeftMsg)
 					return
@@ -299,13 +311,34 @@ outer:
 			}
 			if handlerType == "openai-response" {
 				if err := validateSSEDataJSON(chunk.Payload); err != nil {
+					if !sentPayload {
+						_ = preamble.flushAll(ctx, dataChan)
+					}
 					_ = sendStreamErr(ctx, errChan, &StreamErrorMessage{StatusCode: http.StatusBadGateway, Error: err})
 					return
 				}
 			}
 			if cut := guard.inspect(chunk.Payload); cut != nil {
+				if !sentPayload {
+					_ = preamble.flushAll(ctx, dataChan)
+				}
 				_ = sendStreamErr(ctx, errChan, cut)
 				return
+			}
+			if !sentPayload && preamble.enabled {
+				switch preamble.classify(chunk.Payload) {
+				case responsesChunkPreamble:
+					if len(preamble.preambles) < maxResponsesBootstrapPreambleChunks {
+						preamble.preambles = append(preamble.preambles, cloneBytes(chunk.Payload))
+						continue
+					}
+				case responsesChunkTerminalError:
+					preamble.pendingTerminal = append(preamble.pendingTerminal, cloneBytes(chunk.Payload))
+					continue
+				}
+				if !preamble.flushPreambles(ctx, dataChan) {
+					return
+				}
 			}
 			sentPayload = true
 			// The model served: whatever a capacity refusal recorded about it is
@@ -313,8 +346,8 @@ outer:
 			if retry != nil {
 				modelcapacity.Forget(retry.req.Model)
 			}
-			// Past the first byte there is no retry, so nothing needs the request
-			// any more (see streamRetryState).
+			// Past the first substantive byte there is no retry, so nothing needs the
+			// request any more (see streamRetryState).
 			retry, next = nil, nil
 			if !sendStreamData(ctx, dataChan, cloneBytes(chunk.Payload)) {
 				return
@@ -381,6 +414,9 @@ func streamErrorMessageFromErr(streamErr error) *StreamErrorMessage {
 		return msg
 	}
 	if msg := providerAccessFrozenMessage(streamErr); msg != nil {
+		return msg
+	}
+	if msg := sessionSafetyBlockedMessage(streamErr); msg != nil {
 		return msg
 	}
 	status := statusForUnclassifiedError(streamErr)

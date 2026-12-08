@@ -230,15 +230,19 @@ func (r *responsesStreamReplyIdentity) observe(chunk []byte) {
 
 func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flusher http.Flusher, cancel func(error), data <-chan []byte, errs <-chan *interfaces.ErrorMessage) {
 	identity := &responsesStreamReplyIdentity{}
+	terminalErrorForwarded := false
 	h.ForwardStream(c, flusher, cancel, data, errs, handlers.StreamForwardOptions{
 		WriteChunk: func(chunk []byte) {
 			identity.observe(chunk)
+			if responsesSSEChunkHasTerminalError(chunk) {
+				terminalErrorForwarded = true
+			}
 			// A capacity refusal forwarded with its own code makes Codex abort
 			// the session instead of backing off, so the code is rewritten here.
 			writeResponsesSSEChunk(c.Writer, handlers.SanitizeCapacityShedStreamChunk(chunk))
 		},
 		WriteTerminalError: func(errMsg *interfaces.ErrorMessage) {
-			if errMsg == nil {
+			if errMsg == nil || terminalErrorForwarded {
 				return
 			}
 			status := http.StatusInternalServerError

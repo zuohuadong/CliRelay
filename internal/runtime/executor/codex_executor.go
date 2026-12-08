@@ -493,43 +493,10 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		}
 		// The upstream smuggles a capacity rejection into an HTTP 200 stream: the
 		// handshake arrives normally and only a later event carries the rejection.
-		// Holding the handshake back until the stream shows real output keeps the
-		// attempt retryable; once anything meaningful is out, it is committed.
-		holdingBootstrap := e.cfg != nil && e.cfg.CodexStreamBootstrapBuffering()
-		var bootstrap [][]byte
-		bootstrapBytes := 0
-		flushBootstrap := func() bool {
-			if !holdingBootstrap {
-				return true
-			}
-			holdingBootstrap = false
-			for _, payload := range bootstrap {
-				if !send(cliproxyexecutor.StreamChunk{Payload: payload}) {
-					bootstrap = nil
-					return false
-				}
-			}
-			bootstrap = nil
-			return true
-		}
-		dropBootstrap := func() {
-			holdingBootstrap = false
-			bootstrap = nil
-		}
+		// The handler holds the handshake back itself now (see
+		// newResponsesBootstrapBuffer), so this loop forwards what it receives.
 		emitPayload := func(payload []byte) bool {
-			if !holdingBootstrap {
-				return send(cliproxyexecutor.StreamChunk{Payload: payload})
-			}
-			if len(bootstrap) >= maxCodexBootstrapFrames || bootstrapBytes+len(payload) > maxCodexBootstrapBytes {
-				// More than a handshake: forward it rather than grow without bound.
-				if !flushBootstrap() {
-					return false
-				}
-				return send(cliproxyexecutor.StreamChunk{Payload: payload})
-			}
-			bootstrap = append(bootstrap, append([]byte(nil), payload...))
-			bootstrapBytes += len(payload)
-			return true
+			return send(cliproxyexecutor.StreamChunk{Payload: payload})
 		}
 		// What the turn produced so far decides whether a response.incomplete
 		// that ends it is a silent abort or a real (if capped) answer.
@@ -542,7 +509,6 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			if !terminal.seen {
 				logIncomplete("read-error", readErr)
 			}
-			flushBootstrap()
 			if !shouldSuppressUsageFailure(readErr, "") {
 				recorder.RecordResponseError(readErr)
 				terminal.publishFailure(execCtx.Context, reporter)
@@ -560,25 +526,12 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			// The framer preserves original multiline data fields. Inspect their
 			// joined JSON without changing the lines forwarded to the translator.
 			suppressForward := false
-			releaseBootstrap := false
 			for _, payload := range codexResponsesSSEPayloads(eventLines) {
 				eventType := gjson.GetBytes(payload, "type").String()
 				streamDiag.observe(eventType, payload)
 				incremental.observe(eventType, payload)
 				if hasCodexMeaningfulOutputDelta(payload) {
 					sawOutputDelta = true
-				}
-				// Only real content commits the attempt. A handshake, a rejection
-				// and an item announcement are not output: the announcement carries
-				// no text, and a fleet that refuses the turn right after it would
-				// leave the request unretryable for nothing. A finished item is the
-				// answer, whatever its kind, so it does commit.
-				switch eventType {
-				case "response.created", "response.in_progress", "response.failed", "error":
-				case "response.completed", "response.incomplete", "response.output_item.done":
-					releaseBootstrap = true
-				default:
-					releaseBootstrap = hasCodexMeaningfulOutputDelta(payload)
 				}
 				switch eventType {
 				case "response.output_item.done":
@@ -610,12 +563,6 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			}
 			if suppressForward {
 				return terminalErr
-			}
-			if releaseBootstrap && !flushBootstrap() {
-				if terminalErr != nil {
-					return terminalErr
-				}
-				return execCtx.Context.Err()
 			}
 			var responseFrame bytes.Buffer
 			for _, eventLine := range eventLines {
@@ -663,13 +610,6 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			if errors.Is(emitErr, context.Canceled) || errors.Is(emitErr, context.DeadlineExceeded) {
 				finishRead(emitErr)
 				return
-			}
-			if isCodexCapacityStatusErr(emitErr) {
-				// Nothing reached the client, so the attempt can be retried
-				// instead of failing the turn on a momentary capacity window.
-				dropBootstrap()
-			} else {
-				flushBootstrap()
 			}
 			recorder.RecordResponseError(emitErr)
 			terminal.publishFailure(execCtx.Context, reporter)
@@ -786,9 +726,17 @@ func (e *CodexExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*
 	if refreshToken == "" {
 		return auth, nil
 	}
-	// Refresh goes out through this credential's own proxy, not the process
-	// default, so the token is renewed from the address that uses it.
-	svc := codexauth.NewCodexAuthWithProxy(e.cfg, resolveAuthProxyURL(e.cfg, auth))
+	// Refresh goes out through this credential's own proxy, failing closed if
+	// its bound proxy-pool entry is disabled or missing, and carries the same
+	// official Codex client identity as its inference requests.
+	proxyURL, errProxy := resolveAuthProxyURLStrict(e.cfg, auth)
+	if errProxy != nil {
+		return nil, errProxy
+	}
+	ua, originator := codexAuthClientIdentity(e.cfg, auth, ctx)
+	svc := codexauth.NewCodexAuthWithProxy(e.cfg, proxyURL).
+		WithClientIdentity(ua, originator).
+		WithRefreshReason(codexAuthRefreshReason(auth))
 	td, err := svc.RefreshTokensWithRetry(ctx, refreshToken, 3)
 	if err != nil {
 		return nil, err
@@ -813,17 +761,22 @@ func (e *CodexExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*
 	return auth, nil
 }
 
-// maybeStripCodexHistoryDataURLImagesOnRequest shrinks multi-MB Desktop history
-// data:image payloads before translation. Only openai-response payloads carry
-// that history shape; other source formats are left untouched.
+// maybeStripCodexHistoryDataURLImagesOnRequest shrinks multi-MB Desktop/Orca
+// history data:image payloads before translation for both Responses ("input")
+// and Chat Completions ("messages") payloads.
 func maybeStripCodexHistoryDataURLImagesOnRequest(req cliproxyexecutor.Request, opts cliproxyexecutor.Options, edits ...*codexBodyEdits) (cliproxyexecutor.Request, cliproxyexecutor.Options) {
-	if opts.SourceFormat != sdktranslator.FormatOpenAIResponse {
-		return req, opts
-	}
 	if len(req.Payload) == 0 {
 		return req, opts
 	}
-	stripped := stripCodexHistoryDataURLImages(req.Payload, edits...)
+	var stripped []byte
+	switch opts.SourceFormat {
+	case sdktranslator.FormatOpenAIResponse:
+		stripped = stripCodexHistoryDataURLImages(req.Payload, edits...)
+	case sdktranslator.FormatOpenAI:
+		stripped = stripCodexChatHistoryDataURLImages(req.Payload, edits...)
+	default:
+		return req, opts
+	}
 	if samePayloadStorage(stripped, req.Payload) {
 		return req, opts
 	}

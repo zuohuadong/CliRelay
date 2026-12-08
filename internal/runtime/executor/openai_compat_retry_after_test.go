@@ -34,11 +34,12 @@ func TestOpenAICompatRetryAfterControlsManagerCooldown(t *testing.T) {
 			{"overflow", "9223372037", time.Minute, http.StatusTooManyRequests},
 			{"max integer", "9223372036854775807", time.Minute, http.StatusTooManyRequests},
 			{"positive wrap", "18446744074", time.Minute, http.StatusTooManyRequests},
-			// A 503 that names a time is believed too (bounded by the scheduler);
-			// without one it keeps the minute it always had.
+			// A 503 that names a time is believed too (bounded by the scheduler).
+			// Without a hint the only credential serving the model backs off for a
+			// beat rather than the default minute: the retry has to use it anyway.
 			{"503 follows Retry-After", "120", 120 * time.Second, http.StatusServiceUnavailable},
-			{"503 without Retry-After", "", time.Minute, http.StatusServiceUnavailable},
-			{"503 with overflow", "9223372037", time.Minute, http.StatusServiceUnavailable},
+			{"503 without Retry-After", "", time.Second, http.StatusServiceUnavailable},
+			{"503 with overflow", "9223372037", time.Second, http.StatusServiceUnavailable},
 			{"500 ignores Retry-After", "120", time.Minute, http.StatusInternalServerError},
 		} {
 			t.Run(fmt.Sprintf("stream=%v/%s", stream, tt.name), func(t *testing.T) {

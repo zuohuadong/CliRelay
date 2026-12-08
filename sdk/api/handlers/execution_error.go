@@ -15,6 +15,12 @@ func executionError(err error) *StreamErrorMessage {
 	if msg := providerAccessFrozenMessage(err); msg != nil {
 		return msg
 	}
+	if msg := sessionSafetyBlockedMessage(err); msg != nil {
+		return msg
+	}
+	// statusForUnclassifiedError already answers 499 for a client-cancelled
+	// context, 503 for a selection failure and 502 for an upstream transport
+	// failure, which is what the structured-error path relies on.
 	status := statusForUnclassifiedError(err)
 	if se, ok := err.(interface{ StatusCode() int }); ok && se != nil {
 		if code := se.StatusCode(); code > 0 {

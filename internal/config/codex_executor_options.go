@@ -12,11 +12,10 @@ const DefaultCodexCapacitySameAccountRetries = 2
 // It lives on SDKConfig so both the executors (which read the full config) and
 // the stream forwarder (which only has the SDK view) can see the same values.
 type CodexExecutorOptions struct {
-	// StreamBootstrapBuffering holds the handshake events of a Codex stream back
-	// until the upstream either produces real output or ends the turn. A
-	// capacity rejection is then still recoverable: nothing has reached the
-	// client, so the request can be retried. Nil means on; set false only when the
-	// deployment needs every handshake event forwarded immediately.
+	// StreamBootstrapBuffering is accepted for compatibility only. Holding the
+	// handshake back until real output arrives is now done by the stream
+	// forwarder for every Responses/Chat stream (newResponsesBootstrapBuffer), so
+	// this value no longer changes behavior.
 	StreamBootstrapBuffering *bool `yaml:"stream-bootstrap-buffering,omitempty" json:"stream-bootstrap-buffering,omitempty"`
 
 	// CapacitySameAccountRetries is how many more times the same account may be
@@ -25,8 +24,8 @@ type CodexExecutorOptions struct {
 	CapacitySameAccountRetries *int `yaml:"capacity-same-account-retries,omitempty" json:"capacity-same-account-retries,omitempty"`
 }
 
-// CodexStreamBootstrapBuffering reports whether handshake events are buffered
-// until the stream shows real output.
+// CodexStreamBootstrapBuffering reports the deprecated compatibility value; the
+// stream forwarder always buffers preambles now.
 func (c *SDKConfig) CodexStreamBootstrapBuffering() bool {
 	if c == nil || c.Codex.StreamBootstrapBuffering == nil {
 		return true

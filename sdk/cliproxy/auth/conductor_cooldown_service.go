@@ -14,11 +14,13 @@ type cooldownService struct {
 }
 
 type resultStateEffects struct {
-	shouldResumeModel  bool
-	shouldSuspendModel bool
-	suspendReason      string
-	clearModelQuota    bool
-	setModelQuota      bool
+	shouldResumeModel   bool
+	shouldSuspendModel  bool
+	suspendReason       string
+	clearModelQuota     bool
+	setModelQuota       bool
+	accountWideCooldown bool
+	releaseSticky       bool
 }
 
 func newCooldownService(manager *Manager) cooldownService {
@@ -175,6 +177,9 @@ func (s cooldownService) markResult(ctx context.Context, result Result) {
 	s.manager.mu.Unlock()
 
 	s.applyRegistryEffects(result, effects)
+	if effects.releaseSticky && result.StickyKey != "" {
+		s.manager.releaseStickyBinding(ctx, result.StickyKey, result.AuthID)
+	}
 	s.manager.publishCooldown(cooldown)
 	s.manager.hook.OnResult(ctx, result)
 	if !published.Success && published.RetryAfter == nil && isXAIWeekBalanceExhaustedError(published.Error) {
@@ -200,8 +205,11 @@ func (s cooldownService) applySuccessLocked(auth *Auth, result Result, now time.
 	if auth == nil {
 		return
 	}
+	s.manager.safetyGuard.recordSuccessLocked(auth.ID, result.SessionKey)
+	releaseAccountSafetyHoldOnSuccessLocked(auth, now)
 	markClaudeOAuthHealthSuccessLocked(auth, result, now)
 	markCodexOAuthHealthSuccessLocked(auth, now)
+	markXAIOAuthHealthSuccessLocked(auth, now)
 	if result.Model != "" {
 		state := ensureModelState(auth, result.Model)
 		if activeModelQuotaCooldown(state, now) && !quotaNeedsConfirmedRecovery(state.Quota, now) {
@@ -238,10 +246,16 @@ func (s cooldownService) applyFailureLocked(auth *Auth, result Result, now time.
 		return
 	}
 	// Client request errors (400 invalid payload/image/etc.) are not auth health
-	// signals, and neither is an upstream safety classifier refusing the content.
-	// Do not mark the credential unavailable or start any cooldown; failover is
-	// already suppressed by isRequestFault.
+	// signals, so single occurrences do not start a cooldown. However, repeated
+	// upstream safety blocks (such as misalignment_policy_violation) or repeated
+	// unrecognized 400s on the same account must release session stickiness and
+	// pause the account protectively to prevent account bans and cascades.
 	if result.Error != nil && isRequestFault(result.Error) {
+		freezeDuration, releaseSticky := s.manager.safetyGuard.recordFailureLocked(auth.ID, result.SessionKey, result.Error, now)
+		effects.releaseSticky = releaseSticky
+		if freezeDuration > 0 {
+			applyAccountSafetyCooldownLocked(auth, result, freezeDuration, now, effects)
+		}
 		return
 	}
 	// A TOS_VIOLATION is an account-level suspension, not a per-model permission
@@ -261,6 +275,9 @@ func (s cooldownService) applyFailureLocked(auth *Auth, result Result, now time.
 		return
 	}
 	if applyCodexOAuthFailureLocked(auth, result, now, effects) {
+		return
+	}
+	if applyXAIOAuthFailureLocked(auth, result, now, effects) {
 		return
 	}
 	if result.Model != "" {
@@ -364,13 +381,6 @@ func (s cooldownService) applyModelFailureLocked(auth *Auth, result Result, now 
 			} else if isProxyFailure(result) {
 				// The proxy in front of the upstream failed, not this credential.
 				state.NextRetryAfter = time.Time{}
-			} else if s.soleCandidateForModel(auth, result.Model) {
-				// Nothing else serves this model. A cooldown has nowhere to route
-				// the next attempt, so a minute-long park only turns a transient
-				// 503 into a local outage (observed: swe-2-1's only Devin account
-				// went dark for 60s after an upstream 503 with no Retry-After).
-				// Back off for a beat; the retry has to use this account anyway.
-				state.NextRetryAfter = now.Add(soleCandidateTransientCooldown)
 			} else if wait, ok := upstreamFailureCooldown(result); ok {
 				// The upstream said how long to leave it alone. A capacity
 				// refusal names the client's backoff, not how long this
@@ -387,6 +397,14 @@ func (s cooldownService) applyModelFailureLocked(auth *Auth, result Result, now 
 					wait = min(wait, transientUpstreamOverloadCooldown)
 				}
 				state.NextRetryAfter = now.Add(wait)
+			} else if statusCode == http.StatusServiceUnavailable && s.soleCandidateForModel(auth, result.Model) {
+				// Nothing else serves this model. A cooldown has nowhere to route
+				// the next attempt, so a minute-long park only turns a transient
+				// 503 into a local outage (observed: swe-2-1's only Devin account
+				// went dark for 60s after an upstream 503 with no Retry-After).
+				// Back off for a beat; the retry has to use this account anyway.
+				// A wait the upstream named is honoured above, as for any other 5xx.
+				state.NextRetryAfter = now.Add(soleCandidateTransientCooldown)
 			} else if isTransientUpstreamOverloadError(result.Error) {
 				state.NextRetryAfter = now.Add(transientUpstreamOverloadCooldown)
 			} else if statusCode == http.StatusServiceUnavailable {

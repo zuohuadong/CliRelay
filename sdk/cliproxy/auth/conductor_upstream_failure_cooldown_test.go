@@ -113,18 +113,19 @@ func TestMarkResultCooldownFollowsTheUpstreamsHint(t *testing.T) {
 		// pause and the pool stays inside the selector's optimistic window.
 		{name: "503 overload hint is bounded to the short pause", err: &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
 			headers: retryHeaders("Retry-After", "20"), want: transientUpstreamOverloadCooldown},
-		// The only credential serving a model is not parked: the retry has to go
-		// to it anyway, so the pause is a beat, hint or no hint. A bare 503 is
-		// the same shape as an overload here: there is nowhere else to send it.
+		// The only credential serving a model is not parked for the default
+		// minute: the retry has to go to it anyway, so an unhinted 503 is a beat.
+		// A hint the upstream did name is still followed, because that is the
+		// wait a busy-waiting request measures itself against.
 		{name: "503 without a hint on the sole credential backs off a beat", err: &Error{HTTPStatus: 503, Message: "service unavailable"},
 			want: soleCandidateTransientCooldown, sole: true},
-		{name: "503 with a hint on the sole credential still backs off a beat", err: &Error{HTTPStatus: 503, Message: "service unavailable"},
-			headers: retryHeaders("Retry-After", "30"), want: soleCandidateTransientCooldown, sole: true},
+		{name: "503 with a hint on the sole credential follows the hint", err: &Error{HTTPStatus: 503, Message: "service unavailable"},
+			headers: retryHeaders("Retry-After", "30"), want: 30 * time.Second, sole: true},
 		{name: "503 overload on the sole credential backs off a beat", err: &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
 			want: soleCandidateTransientCooldown, sole: true},
-		{name: "503 overload with a hint on the sole credential still backs off a beat",
+		{name: "503 overload with a hint on the sole credential is bounded to the short pause",
 			err:     &Error{HTTPStatus: 503, Message: `{"error":{"code":"server_is_overloaded"}}`},
-			headers: retryHeaders("Retry-After", "20"), want: soleCandidateTransientCooldown, sole: true},
+			headers: retryHeaders("Retry-After", "20"), want: transientUpstreamOverloadCooldown, sole: true},
 		{name: "503 message text is not a hint, so the short pause applies", err: &Error{HTTPStatus: 503, Message: "please try again in 20s"},
 			want: transientUpstreamOverloadCooldown},
 		{name: "500 ignores Retry-After", err: &Error{HTTPStatus: 500, Message: "boom"},

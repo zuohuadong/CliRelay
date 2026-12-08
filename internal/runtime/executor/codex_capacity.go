@@ -25,11 +25,6 @@ const (
 	// before asking again. Capacity windows are short; a longer pause only adds
 	// latency to a turn that is already late.
 	codexCapacityRetryDelaySeconds = 1
-
-	// maxCodexBootstrapFrames and maxCodexBootstrapBytes bound how much of a
-	// stream is held back before it is forwarded regardless of its content.
-	maxCodexBootstrapFrames = 64
-	maxCodexBootstrapBytes  = 256 << 10
 )
 
 // isCodexTransientCapacityError reports whether a Codex error body is a

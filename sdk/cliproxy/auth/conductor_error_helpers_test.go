@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	sdkconfig "github.com/router-for-me/CLIProxyAPI/v6/sdk/config"
 )
 
 type statusQuotaErrorStub struct {
@@ -348,7 +350,9 @@ func TestModelAccessDenialDoesNotCoolTheModel(t *testing.T) {
 	effects := &resultStateEffects{}
 	now := time.Now().UTC()
 
-	newCooldownService(nil).applyFailureLocked(auth, Result{Model: "glm-5.4", Error: err}, now, effects)
+	manager := &Manager{}
+	manager.SetConfig(&sdkconfig.Config{})
+	newCooldownService(manager).applyFailureLocked(auth, Result{Model: "glm-5.4", Error: err}, now, effects)
 
 	if state := auth.ModelStates["glm-5.4"]; state != nil && !state.NextRetryAfter.IsZero() {
 		t.Fatalf("model parked until %v, want no cooldown for a permission denial", state.NextRetryAfter)

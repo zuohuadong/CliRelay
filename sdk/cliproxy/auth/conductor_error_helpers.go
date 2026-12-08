@@ -138,7 +138,7 @@ func IsRequestFault(err error) bool {
 // content to more of the pool's accounts.
 func isRequestFault(err error) bool {
 	return isRequestInvalidError(err) || isContentPolicyViolation(err) || isUpstreamContentRefusal(err) ||
-		isModelAccessDeniedError(err)
+		isSessionSafetyBlockedError(err) || isModelAccessDeniedError(err)
 }
 
 // isModelAccessDeniedError reports whether the upstream refused the *model*, not
@@ -184,6 +184,7 @@ func isModelAccessDeniedError(err error) bool {
 		}
 	}
 	return false
+
 }
 
 // FailureCause classifies a failed execution as the route trace does an

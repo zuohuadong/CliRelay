@@ -736,6 +736,10 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// are not content, so a stream that died after them can still be reopened
 		// without the client losing anything.
 		sawContent := false
+		// Devin reports token usage on its own frame, which can arrive before the
+		// stop frame. Keep the last accounting so every terminal chunk can carry
+		// it; the Responses translator only reads usage from the terminal event.
+		var lastUsage *devinUsage
 		for {
 			for {
 				flag, payload, errRead := nextFrame()
@@ -777,9 +781,10 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				}
 				tools += len(frame.ToolCallDeltas)
 				if frame.Usage != nil {
+					lastUsage = frame.Usage
 					reporter.publish(execCtx.Context, usageDetailFromDevin(frame.Usage))
 				}
-				chunk, done := frame.geminiStreamChunk(upstream.modelUID, &toolAccumulator)
+				chunk, done := frame.geminiStreamChunk(upstream.modelUID, &toolAccumulator, lastUsage)
 				if chunk == nil && done && sawContent && len(toolAccumulator.order) == 0 {
 					// The stop frame carries no text of its own, and
 					// geminiStreamChunk answers that with nothing — but the
@@ -790,7 +795,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					// Only when no tool call is waiting: finishing the reply first
 					// would complete the turn before the calls are flushed, and the
 					// client would end the task instead of running them.
-					chunk = devinStopChunk(upstream.modelUID)
+					chunk = devinStopChunk(upstream.modelUID, lastUsage)
 				}
 				if chunk != nil {
 					lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, chunk, &param)
@@ -856,7 +861,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// A tool-call turn ends without a textual stop frame: flush what the
 		// deltas accumulated so the client sees the calls it must run.
 		flushedCalls := toolAccumulator.calls()
-		if tail := toolAccumulator.flushChunk(upstream.modelUID); tail != nil {
+		if tail := toolAccumulator.flushChunk(upstream.modelUID, lastUsage); tail != nil {
 			lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, tail, &param)
 			nonEmpty := 0
 			for _, payload := range devinSSELines(lines) {
@@ -886,7 +891,7 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			// reply that is already lost.
 			log.Warnf("devin executor: turn ended without a stop frame after %dB of text (%dB reasoning, %d tool call(s), model=%s); closing it out",
 				textBytes, thinkingBytes, tools, upstream.modelUID)
-			for _, payload := range devinSSELines(sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, devinStopChunk(upstream.modelUID), &param)) {
+			for _, payload := range devinSSELines(sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, devinStopChunk(upstream.modelUID, lastUsage), &param)) {
 				out <- cliproxyexecutor.StreamChunk{Payload: payload}
 			}
 		}
@@ -1096,7 +1101,7 @@ func (a *devinAggregate) geminiResponse(model string) []byte {
 
 // geminiStreamChunk renders one frame as a Gemini stream chunk. The boolean
 // reports that the stream is finished.
-func (f devinFrame) geminiStreamChunk(model string, accumulator *devinToolAccumulator) ([]byte, bool) {
+func (f devinFrame) geminiStreamChunk(model string, accumulator *devinToolAccumulator, lastUsage *devinUsage) ([]byte, bool) {
 	parts := make([]any, 0, 2)
 	if f.ThinkingText != "" {
 		parts = append(parts, map[string]any{"text": f.ThinkingText, "thought": true})
@@ -1123,7 +1128,11 @@ func (f devinFrame) geminiStreamChunk(model string, accumulator *devinToolAccumu
 		payload["candidates"].([]any)[0].(map[string]any)["finishReason"] = "STOP"
 	}
 
-	if usage := devinUsageMap(f.Usage); usage != nil {
+	usage := f.Usage
+	if usage == nil && f.StopReason != 0 {
+		usage = lastUsage
+	}
+	if usage := devinUsageMap(usage); usage != nil {
 		payload["usageMetadata"] = usage
 	}
 	encoded, err := json.Marshal(payload)
@@ -1145,8 +1154,23 @@ func devinCallNames(calls []devinToolCall) []string {
 
 // devinStopChunk is a Gemini chunk that carries nothing but the stop reason, so
 // the Responses translator finishes the reply it has been streaming.
-func devinStopChunk(model string) []byte {
-	return []byte(`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP","index":0}],"modelVersion":"` + model + `"}`)
+func devinStopChunk(model string, usage *devinUsage) []byte {
+	payload := map[string]any{
+		"candidates": []any{map[string]any{
+			"content":      map[string]any{"role": "model", "parts": []any{}},
+			"finishReason": "STOP",
+			"index":        0,
+		}},
+		"modelVersion": model,
+	}
+	if usageMetadata := devinUsageMap(usage); usageMetadata != nil {
+		payload["usageMetadata"] = usageMetadata
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return []byte(`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP","index":0}]}`)
+	}
+	return encoded
 }
 
 // devinSSELines normalizes the lines a translator returns into complete SSE
@@ -1256,7 +1280,7 @@ func (a *devinToolAccumulator) calls() []devinToolCall {
 }
 
 // flushChunk emits the accumulated tool calls as a final chunk, once.
-func (a *devinToolAccumulator) flushChunk(model string) []byte {
+func (a *devinToolAccumulator) flushChunk(model string, usage *devinUsage) []byte {
 	calls := a.calls()
 	if len(calls) == 0 {
 		return nil
@@ -1275,6 +1299,9 @@ func (a *devinToolAccumulator) flushChunk(model string) []byte {
 			"index":        0,
 		}},
 		"modelVersion": model,
+	}
+	if usageMetadata := devinUsageMap(usage); usageMetadata != nil {
+		payload["usageMetadata"] = usageMetadata
 	}
 	a.order = nil
 	a.byKey = nil

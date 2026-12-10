@@ -424,6 +424,66 @@ func TestDevinExecutorStreamsTextAndToolCalls(t *testing.T) {
 	}
 }
 
+func TestDevinExecutorStreamsUsageBeforeStop(t *testing.T) {
+	var textFrame []byte
+	textFrame = protowire.AppendTag(textFrame, 3, protowire.BytesType)
+	textFrame = protowire.AppendString(textFrame, "po")
+
+	var usage []byte
+	usage = protowire.AppendTag(usage, 2, protowire.VarintType)
+	usage = protowire.AppendVarint(usage, 11)
+	usage = protowire.AppendTag(usage, 3, protowire.VarintType)
+	usage = protowire.AppendVarint(usage, 7)
+	var usageFrame []byte
+	usageFrame = protowire.AppendTag(usageFrame, 7, protowire.BytesType)
+	usageFrame = protowire.AppendBytes(usageFrame, usage)
+
+	var stopFrame []byte
+	stopFrame = protowire.AppendTag(stopFrame, 5, protowire.VarintType)
+	stopFrame = protowire.AppendVarint(stopFrame, 2)
+
+	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+			Body:       devinFrameReader(textFrame, usageFrame, stopFrame),
+		}, nil
+	}))
+
+	req := cliproxyexecutor.Request{
+		Model:   "swe-2",
+		Payload: []byte(`{"model":"swe-2","stream":true,"input":"ping"}`),
+	}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
+	result, err := NewDevinExecutor(&config.Config{}).ExecuteStream(ctx, devinTestAuth("https://upstream.test"), req, opts)
+	if err != nil {
+		t.Fatalf("ExecuteStream: %v", err)
+	}
+	var completed string
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			t.Fatalf("stream chunk error: %v", chunk.Err)
+		}
+		if payload := string(chunk.Payload); strings.Contains(payload, `"type":"response.completed"`) {
+			completed = payload
+		}
+	}
+	if completed == "" {
+		t.Fatal("response.completed was not emitted")
+	}
+	parts := strings.SplitN(completed, "data:", 2)
+	if len(parts) != 2 {
+		t.Fatalf("response.completed has no data block: %q", completed)
+	}
+	data := strings.TrimSpace(parts[1])
+	if got := gjson.Get(data, "response.usage.input_tokens").Int(); got != 11 {
+		t.Fatalf("input_tokens = %d, want 11 (payload %s)", got, data)
+	}
+	if got := gjson.Get(data, "response.usage.output_tokens").Int(); got != 7 {
+		t.Fatalf("output_tokens = %d, want 7 (payload %s)", got, data)
+	}
+}
+
 func TestDevinQuotaPeriodDetection(t *testing.T) {
 	cases := map[string]string{
 		"Daily usage quota exhausted":   "daily",

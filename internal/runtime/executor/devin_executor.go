@@ -781,7 +781,13 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				}
 				tools += len(frame.ToolCallDeltas)
 				if frame.Usage != nil {
-					lastUsage = frame.Usage
+					// Devin can follow the real accounting with an all-zero usage
+					// frame just before the stop frame. Keep the last frame that
+					// actually counted something so the terminal chunk does not
+					// replace real numbers with zeros.
+					if lastUsage == nil || frame.Usage.PromptTokens != 0 || frame.Usage.CompletionTokens != 0 || frame.Usage.CachedTokens != 0 {
+						lastUsage = frame.Usage
+					}
 					reporter.publish(execCtx.Context, usageDetailFromDevin(frame.Usage))
 				}
 				chunk, done := frame.geminiStreamChunk(upstream.modelUID, &toolAccumulator, lastUsage)

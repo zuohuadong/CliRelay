@@ -441,12 +441,15 @@ func TestDevinExecutorStreamsUsageBeforeStop(t *testing.T) {
 	var stopFrame []byte
 	stopFrame = protowire.AppendTag(stopFrame, 5, protowire.VarintType)
 	stopFrame = protowire.AppendVarint(stopFrame, 2)
+	var zeroUsageFrame []byte
+	zeroUsageFrame = protowire.AppendTag(zeroUsageFrame, 7, protowire.BytesType)
+	zeroUsageFrame = protowire.AppendBytes(zeroUsageFrame, []byte{})
 
 	ctx := cliproxyexecutor.WithRoundTripper(context.Background(), roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
-			Body:       devinFrameReader(textFrame, usageFrame, stopFrame),
+			Body:       devinFrameReader(textFrame, usageFrame, zeroUsageFrame, stopFrame),
 		}, nil
 	}))
 

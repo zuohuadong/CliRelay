@@ -797,7 +797,9 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					// The stop frame ends the reply, but Devin sends the real
 					// token accounting after it. Hold the terminal chunk until
 					// the stream ends so the completed event can carry usage.
-					terminalChunk = chunk
+					// A stop-only frame after a text frame must not replace the
+					// held text with nothing.
+					terminalChunk = devinMergeTerminalChunk(terminalChunk, chunk)
 					terminalDone = true
 					continue
 				}
@@ -1212,6 +1214,45 @@ func devinChunkWithUsage(chunk []byte, usage *devinUsage) []byte {
 	return encoded
 }
 
+// devinMergeTerminalChunk keeps the text of a terminal chunk when a later
+// stop-only frame arrives before the stream ends. Devin can put the stop reason
+// on the text frame itself and follow it with an empty stop frame; replacing the
+// held chunk with the empty one dropped the reply the client was waiting for.
+func devinMergeTerminalChunk(existing, next []byte) []byte {
+	if len(existing) == 0 {
+		return next
+	}
+	if len(next) == 0 {
+		return existing
+	}
+	var existingPayload, nextPayload map[string]any
+	if err := json.Unmarshal(existing, &existingPayload); err != nil {
+		return existing
+	}
+	if err := json.Unmarshal(next, &nextPayload); err != nil {
+		return existing
+	}
+	existingCandidates, _ := existingPayload["candidates"].([]any)
+	nextCandidates, _ := nextPayload["candidates"].([]any)
+	if len(existingCandidates) == 0 || len(nextCandidates) == 0 {
+		return existing
+	}
+	existingCandidate, _ := existingCandidates[0].(map[string]any)
+	nextCandidate, _ := nextCandidates[0].(map[string]any)
+	existingContent, _ := existingCandidate["content"].(map[string]any)
+	nextContent, _ := nextCandidate["content"].(map[string]any)
+	existingParts, _ := existingContent["parts"].([]any)
+	nextParts, _ := nextContent["parts"].([]any)
+	if len(nextParts) > 0 {
+		existingContent["parts"] = append(existingParts, nextParts...)
+	}
+	encoded, err := json.Marshal(existingPayload)
+	if err != nil {
+		return existing
+	}
+	return encoded
+}
+
 // devinSSELines normalizes the lines a translator returns into complete SSE
 // blocks.
 //
@@ -1237,16 +1278,30 @@ func devinSSELines(lines []string) [][]byte {
 	return out
 }
 
+// devinPromptTokens is the size of the prompt the model processed. Devin's
+// usage frame reports only the uncached part as its prompt count and carries
+// cache reads (and writes) as separate fields, while OpenAI and Gemini count
+// cache reads inside input_tokens/promptTokenCount. Reporting the raw prompt
+// count made Codex see a 1.2k context for a prompt that was really 330k, so its
+// auto-compaction never fired and the session looped on a truncated view of the
+// task.
+func devinPromptTokens(usage *devinUsage) int64 {
+	if usage == nil {
+		return 0
+	}
+	return usage.PromptTokens + usage.CachedTokens + usage.CacheWriteTokens
+}
+
 // devinUsageMap renders usage in the Gemini field names the translators read.
 func devinUsageMap(usage *devinUsage) map[string]any {
 	if usage == nil {
 		return nil
 	}
-	total := usage.PromptTokens + usage.CompletionTokens
+	prompt := devinPromptTokens(usage)
 	out := map[string]any{
-		"promptTokenCount":     usage.PromptTokens,
+		"promptTokenCount":     prompt,
 		"candidatesTokenCount": usage.CompletionTokens,
-		"totalTokenCount":      total,
+		"totalTokenCount":      prompt + usage.CompletionTokens,
 	}
 	if usage.CachedTokens > 0 {
 		out["cachedContentTokenCount"] = usage.CachedTokens
@@ -1256,14 +1311,18 @@ func devinUsageMap(usage *devinUsage) map[string]any {
 
 // usageDetailFromDevin converts upstream accounting into the usage reporter's shape.
 func usageDetailFromDevin(usage *devinUsage) coreusage.Detail {
+	// Cache reads are now inside InputTokens, so the reporter must not add them
+	// again. Cache writes stay outside: promptTokenTotal adds them once.
+	input := usage.PromptTokens + usage.CachedTokens
 	return coreusage.Detail{
-		InputTokens:      usage.PromptTokens,
-		OutputTokens:     usage.CompletionTokens,
-		TotalTokens:      usage.PromptTokens + usage.CompletionTokens,
-		CachedTokens:     usage.CachedTokens,
-		CacheReadTokens:  usage.CachedTokens,
-		CacheWriteTokens: usage.CacheWriteTokens,
-		CacheReported:    usage.CachedTokens > 0 || usage.CacheWriteTokens > 0,
+		InputTokens:              input,
+		OutputTokens:             usage.CompletionTokens,
+		TotalTokens:              input + usage.CacheWriteTokens + usage.CompletionTokens,
+		CachedTokens:             usage.CachedTokens,
+		CacheReadTokens:          usage.CachedTokens,
+		CacheWriteTokens:         usage.CacheWriteTokens,
+		CacheReadIncludedInInput: true,
+		CacheReported:            usage.CachedTokens > 0 || usage.CacheWriteTokens > 0,
 	}
 }
 

@@ -86,6 +86,16 @@ func TestDevinStaticModelsDoNotClaimCodexGPT6Aliases(t *testing.T) {
 	}
 }
 
+func TestLookupStaticModelInfoIncludesDevinModels(t *testing.T) {
+	info := LookupStaticModelInfo("swe-2-1")
+	if info == nil {
+		t.Fatal("expected LookupStaticModelInfo to find devin model swe-2-1")
+	}
+	if info.InputTokenLimit != 262144 {
+		t.Fatalf("swe-2-1 input token limit = %d, want 262144", info.InputTokenLimit)
+	}
+}
+
 func TestClaudeStaticModelsIncludeCurrentMaxModels(t *testing.T) {
 	models := GetStaticModelDefinitionsByChannel("claude")
 	modelIDs := make(map[string]bool, len(models))

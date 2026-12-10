@@ -300,7 +300,9 @@ func enrichOpenAIModelsWithCatalog(tenantID string, models []map[string]interfac
 // Clients that build their model catalog from this endpoint (Codex CLI, the pi
 // CLIProxyAPI provider, ...) otherwise have to fall back to conservative
 // defaults such as a 128k context window and no reasoning support.
-// Existing keys are never overwritten.
+// Existing keys are never overwritten, except that a provider-advertised
+// context window is clamped to the static registry limit: a larger number is a
+// request the upstream truncates, not a wider model.
 func enrichOpenAIModelsWithStaticCapabilities(models []map[string]interface{}) {
 	for _, model := range models {
 		if model == nil {
@@ -326,12 +328,8 @@ func enrichOpenAIModelsWithStaticCapabilities(models []map[string]interface{}) {
 			contextWindow = info.InputTokenLimit
 		}
 		if contextWindow > 0 {
-			if _, exists := model["context_window"]; !exists {
-				model["context_window"] = contextWindow
-			}
-			if _, exists := model["max_context_window"]; !exists {
-				model["max_context_window"] = contextWindow
-			}
+			clampModelNumber(model, "context_window", contextWindow)
+			clampModelNumber(model, "max_context_window", contextWindow)
 		}
 
 		maxCompletion := info.MaxCompletionTokens
@@ -362,6 +360,33 @@ func enrichOpenAIModelsWithStaticCapabilities(models []map[string]interface{}) {
 		// Modalities are not synthesised here: the registry holds no modality data, so
 		// this could only guess by provider family. enrichOpenAIModelsWithCatalog
 		// publishes the real values from model_configs.
+	}
+}
+
+// clampModelNumber keeps a provider-advertised capability from exceeding the
+// static registry's limit. Missing or non-numeric values are replaced; a
+// smaller value is kept because it is already within the upstream limit.
+func clampModelNumber(model map[string]interface{}, key string, limit int) {
+	if existing, ok := modelNumber(model[key]); !ok || existing > float64(limit) {
+		model[key] = limit
+	}
+}
+
+func modelNumber(value interface{}) (float64, bool) {
+	switch v := value.(type) {
+	case float64:
+		return v, true
+	case float32:
+		return float64(v), true
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case json.Number:
+		n, err := v.Float64()
+		return n, err == nil
+	default:
+		return 0, false
 	}
 }
 

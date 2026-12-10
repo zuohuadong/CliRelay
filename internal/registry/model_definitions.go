@@ -117,6 +117,7 @@ func LookupStaticModelInfo(modelID string) *ModelInfo {
 		GetOpenCodeGoModels(),
 		GetClineModels(),
 		GetOllamaCloudModels(),
+		GetDevinModels(),
 	}
 	for _, models := range allModels {
 		for _, m := range models {

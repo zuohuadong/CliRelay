@@ -449,7 +449,7 @@ func TestDevinExecutorStreamsUsageBeforeStop(t *testing.T) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Header:     http.Header{"Content-Type": {"application/connect+proto"}},
-			Body:       devinFrameReader(textFrame, usageFrame, zeroUsageFrame, stopFrame),
+			Body:       devinFrameReader(textFrame, zeroUsageFrame, stopFrame, usageFrame),
 		}, nil
 	}))
 

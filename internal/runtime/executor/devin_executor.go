@@ -740,6 +740,8 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		// stop frame. Keep the last accounting so every terminal chunk can carry
 		// it; the Responses translator only reads usage from the terminal event.
 		var lastUsage *devinUsage
+		var terminalChunk []byte
+		terminalDone := false
 		for {
 			for {
 				flag, payload, errRead := nextFrame()
@@ -791,17 +793,13 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 					reporter.publish(execCtx.Context, usageDetailFromDevin(frame.Usage))
 				}
 				chunk, done := frame.geminiStreamChunk(upstream.modelUID, &toolAccumulator, lastUsage)
-				if chunk == nil && done && sawContent && len(toolAccumulator.order) == 0 {
-					// The stop frame carries no text of its own, and
-					// geminiStreamChunk answers that with nothing — but the
-					// translator finishes a Responses reply on the chunk that says
-					// finishReason STOP. Without it the client's reply never
-					// completes, no matter how much text arrived before.
-					//
-					// Only when no tool call is waiting: finishing the reply first
-					// would complete the turn before the calls are flushed, and the
-					// client would end the task instead of running them.
-					chunk = devinStopChunk(upstream.modelUID, lastUsage)
+				if done && sawContent && len(toolAccumulator.order) == 0 {
+					// The stop frame ends the reply, but Devin sends the real
+					// token accounting after it. Hold the terminal chunk until
+					// the stream ends so the completed event can carry usage.
+					terminalChunk = chunk
+					terminalDone = true
+					continue
 				}
 				if chunk != nil {
 					lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, chunk, &param)
@@ -816,6 +814,23 @@ func (e *DevinExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				}
 				if done {
 					break
+				}
+			}
+			if terminalDone {
+				chunk := terminalChunk
+				if len(chunk) == 0 {
+					chunk = devinStopChunk(upstream.modelUID, lastUsage)
+				} else {
+					chunk = devinChunkWithUsage(chunk, lastUsage)
+				}
+				lines := sdktranslator.TranslateStream(execCtx.Context, sdktranslator.FromString("gemini"), execCtx.SourceFormat, req.Model, opts.OriginalRequest, body, chunk, &param)
+				for _, payload := range devinSSELines(lines) {
+					if len(bytes.TrimSpace(payload)) == 0 {
+						emptyLines++
+					} else {
+						emitted = true
+					}
+					out <- cliproxyexecutor.StreamChunk{Payload: payload}
 				}
 			}
 			// A turn with no content is worth reopening even when the upstream
@@ -1175,6 +1190,24 @@ func devinStopChunk(model string, usage *devinUsage) []byte {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return []byte(`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP","index":0}]}`)
+	}
+	return encoded
+}
+
+// devinChunkWithUsage replaces the usage block of an already-rendered Gemini
+// chunk. The chunk was built before Devin's trailing usage frame arrived.
+func devinChunkWithUsage(chunk []byte, usage *devinUsage) []byte {
+	if usage == nil || len(chunk) == 0 {
+		return chunk
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(chunk, &payload); err != nil {
+		return chunk
+	}
+	payload["usageMetadata"] = devinUsageMap(usage)
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return chunk
 	}
 	return encoded
 }

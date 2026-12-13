@@ -66,10 +66,12 @@ func TestFilterModelsNotInAccountCatalog(t *testing.T) {
 func TestFilterOutUnlistedCompatAliases(t *testing.T) {
 	models := []map[string]interface{}{
 		{"id": "gpt-6.2-sol"},
+		{"id": "gpt-6.3-astra"},
 		{"id": "gpt-6-2-sol"},
 		{"id": "gpt-6-1-sol"},
 		{"id": "gpt-6-1-terra"},
 		{"id": "gpt-6-2-astra"},
+		{"id": "gpt-6-3-astra"},
 		{"id": "gpt-5.6"},
 		{"id": "gpt-5.6-ultra"},
 		{"id": "codex-auto-review"},
@@ -80,12 +82,12 @@ func TestFilterOutUnlistedCompatAliases(t *testing.T) {
 	for _, model := range got {
 		kept[model["id"].(string)] = true
 	}
-	for _, hidden := range []string{"gpt-6-2-sol", "gpt-6-1-sol", "gpt-6-1-terra", "gpt-6-2-astra"} {
+	for _, hidden := range []string{"gpt-6-2-sol", "gpt-6-1-sol", "gpt-6-1-terra", "gpt-6-2-astra", "gpt-6-3-astra"} {
 		if kept[hidden] {
 			t.Fatalf("%q is a compatibility alias and must not be listed", hidden)
 		}
 	}
-	for _, listed := range []string{"gpt-6.2-sol", "gpt-5.6", "gpt-5.6-ultra", "codex-auto-review", "claude-sonnet-4-5"} {
+	for _, listed := range []string{"gpt-6.2-sol", "gpt-6.3-astra", "gpt-5.6", "gpt-5.6-ultra", "codex-auto-review", "claude-sonnet-4-5"} {
 		if !kept[listed] {
 			t.Fatalf("%q must stay listed", listed)
 		}

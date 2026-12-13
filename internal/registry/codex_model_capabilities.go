@@ -17,10 +17,6 @@ type CodexModelCapability struct {
 	CatalogReasoningLevels     []string
 	RuntimeWireReasoningLevels []string
 	CompatibilityAlias         bool
-	// Unlisted is set on a compatibility alias that must stay routable but must
-	// not be offered in a model list: the catalog name it runs on is listed
-	// beside it, and the alias exists only for sessions already naming it.
-	Unlisted bool
 }
 
 var gpt56CatalogReasoningLevels = []string{"low", "medium", "high", "xhigh", "max", "ultra"}
@@ -133,7 +129,6 @@ var codexModelCapabilities = map[string]CodexModelCapability{
 		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
 		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
 		CompatibilityAlias:         true,
-		Unlisted:                   true,
 	},
 	"gpt-6-1-sol": {
 		ModelID:                    "gpt-6-1-sol",
@@ -147,7 +142,6 @@ var codexModelCapabilities = map[string]CodexModelCapability{
 		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
 		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
 		CompatibilityAlias:         true,
-		Unlisted:                   true,
 	},
 	"gpt-6-1-terra": {
 		ModelID:                    "gpt-6-1-terra",
@@ -161,7 +155,6 @@ var codexModelCapabilities = map[string]CodexModelCapability{
 		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
 		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
 		CompatibilityAlias:         true,
-		Unlisted:                   true,
 	},
 	"gpt-6-2-astra": {
 		ModelID:                    "gpt-6-2-astra",
@@ -175,7 +168,6 @@ var codexModelCapabilities = map[string]CodexModelCapability{
 		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
 		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
 		CompatibilityAlias:         true,
-		Unlisted:                   true,
 	},
 	"gpt-6-3-astra": {
 		ModelID:                    "gpt-6-3-astra",
@@ -189,7 +181,6 @@ var codexModelCapabilities = map[string]CodexModelCapability{
 		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
 		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
 		CompatibilityAlias:         true,
-		Unlisted:                   true,
 	},
 }
 
@@ -214,13 +205,6 @@ func CodexModelCanonicalTarget(modelID string) (string, bool) {
 		return "", false
 	}
 	return capability.CanonicalTarget, true
-}
-
-// IsUnlistedCompatibilityAlias reports whether modelID is a compatibility alias
-// that stays routable but is left out of model lists.
-func IsUnlistedCompatibilityAlias(modelID string) bool {
-	capability, ok := GetCodexModelCapability(modelID)
-	return ok && capability.CompatibilityAlias && capability.Unlisted
 }
 
 // codexCapabilityModelDefinitions turns capability entries into the ModelInfo

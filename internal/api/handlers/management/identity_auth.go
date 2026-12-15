@@ -83,7 +83,7 @@ func (h *Handler) recordManagementAuditWithDenial(c *gin.Context, principal iden
 	if service == nil || c == nil || c.Request == nil {
 		return
 	}
-	relative := strings.TrimPrefix(c.Request.URL.Path, "/v0/management/")
+	relative := strings.TrimPrefix(trimManagementPrefix(c.Request.URL.Path), "/")
 	parts := strings.Split(strings.Trim(relative, "/"), "/")
 	resourceType := "management"
 	resourceID := ""
@@ -142,7 +142,7 @@ func (h *Handler) recordManagementAuditWithDenial(c *gin.Context, principal iden
 			c.Request = c.Request.WithContext(logging.WithRequestID(c.Request.Context(), requestID))
 		}
 	}
-	routePath := strings.TrimPrefix(c.Request.URL.Path, "/v0/management")
+	routePath := trimManagementPrefix(c.Request.URL.Path)
 	handlerName := c.Request.Method + " " + routePath
 	permission := permissionForManagementRequest(c.Request.Method, c.Request.URL.Path)
 	changes := map[string]any{
@@ -514,10 +514,11 @@ func (h *Handler) setServicePrincipal(c *gin.Context) {
 		}
 	}
 	c.Set(managementPrincipalKey, principal)
+	c.Header("X-CPA-SERVER-ID", h.serverID())
 }
 
 func isTenantGovernancePath(path string) bool {
-	relative := strings.TrimPrefix(path, "/v0/management")
+	relative := trimManagementPrefix(path)
 	return relative == "/tenants" || strings.HasPrefix(relative, "/tenants/") ||
 		relative == "/users" || strings.HasPrefix(relative, "/users/") ||
 		relative == "/roles" || strings.HasPrefix(relative, "/roles/") ||
@@ -540,7 +541,7 @@ func isTenantScopedManagementPath(path string) bool {
 	if isTenantGovernancePath(path) {
 		return true
 	}
-	relative := strings.TrimPrefix(path, "/v0/management")
+	relative := trimManagementPrefix(path)
 	switch {
 	case relative == "/dashboard-summary", relative == "/config":
 		return true
@@ -577,6 +578,7 @@ func isTenantScopedManagementPath(path string) bool {
 		strings.HasPrefix(relative, "/cline-api-key"),
 		strings.HasPrefix(relative, "/ollama-cloud-api-key"),
 		strings.HasPrefix(relative, "/commandcode-api-key"),
+		strings.HasPrefix(relative, "/meta-api-key"),
 		strings.HasPrefix(relative, "/codex-api-key"),
 		strings.HasPrefix(relative, "/vertex-api-key"),
 		strings.HasPrefix(relative, "/openai-compatibility"),
@@ -613,7 +615,7 @@ func isTenantScopedManagementPath(path string) bool {
 	// tenant-scoped auth_index (AuthByIndex + ListForTenant). Blocking this
 	// path leaves imported OAuth cards stuck on "错误 / --" even when the
 	// credential file itself is valid.
-	case relative == "/api-call":
+	case relative == "/api-call", isV8TenantScopedPath(relative):
 		return true
 	case relative == "/usage/logs",
 		(strings.HasSuffix(relative, "/content") || strings.HasSuffix(relative, "/egress")) && strings.HasPrefix(relative, "/usage/logs/"),

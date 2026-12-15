@@ -41,6 +41,8 @@ services:
       LC_ALL: ${CLIRELAY_LANG:-C.UTF-8}
     ports:
       - "8317:8317"
+      # Uncomment on grey-cloud / direct-IP edge nodes when codex.live-media-relay.enabled is true:
+      # - "${CLIRELAY_WEBRTC_UDP_RANGE:-40000-40199}:${CLIRELAY_WEBRTC_UDP_RANGE:-40000-40199}/udp"
       - "127.0.0.1:8085:8085"
       - "127.0.0.1:1455:1455"
       - "127.0.0.1:54545:54545"

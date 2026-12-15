@@ -88,6 +88,19 @@ func ValidateConfig(config ThinkingConfig, modelInfo *registry.ModelInfo, fromFo
 	case CapabilityHybrid:
 	}
 
+	if config.Mode == ModeLevel {
+		normalizedLevel := ThinkingLevel(strings.ToLower(strings.TrimSpace(string(config.Level))))
+		// Codex sends Persistent work mode as "disabled" on the wire, not ModeNone.
+		if normalizedLevel == "disabled" && !fromSuffix && (fromFormat == "openai-response" || fromFormat == "codex") && toFormat == "codex" && isLevelSupported("persistent", support.Modes) {
+			config.Level = normalizedLevel
+			return &config, nil
+		}
+		if len(support.Modes) > 0 && isLevelSupported(string(normalizedLevel), support.Modes) {
+			config.Level = normalizedLevel
+			return &config, nil
+		}
+	}
+
 	if config.Mode == ModeLevel && config.Level == LevelNone {
 		config.Mode = ModeNone
 		config.Budget = 0
@@ -104,11 +117,11 @@ func ValidateConfig(config ThinkingConfig, modelInfo *registry.ModelInfo, fromFo
 	}
 
 	if len(support.Levels) > 0 && config.Mode == ModeLevel {
-		if !isLevelSupported(string(config.Level), support.Levels) {
+		if !isLevelSupported(string(config.Level), support.Levels) && !isLevelSupported(string(config.Level), support.Modes) {
 			if allowClampUnsupported {
 				config.Level = clampLevel(config.Level, modelInfo, toFormat)
 			}
-			if !isLevelSupported(string(config.Level), support.Levels) {
+			if !isLevelSupported(string(config.Level), support.Levels) && !isLevelSupported(string(config.Level), support.Modes) {
 				// User explicitly specified an unsupported level - return error
 				// (budget-derived levels may be clamped based on source format)
 				validLevels := normalizeLevels(support.Levels)

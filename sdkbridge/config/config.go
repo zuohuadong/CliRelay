@@ -11,6 +11,8 @@ type APIKeyEntry = internalconfig.APIKeyEntry
 type StreamingConfig = internalconfig.StreamingConfig
 
 type CodexExecutorOptions = internalconfig.CodexExecutorOptions
+type CodexLiveMediaRelayConfig = internalconfig.CodexLiveMediaRelayConfig
+type CodexLiveICEServerConfig = internalconfig.CodexLiveICEServerConfig
 type ResponsesWebsocketConfig = internalconfig.ResponsesWebsocketConfig
 type RoutingConfig = internalconfig.RoutingConfig
 type RoutingChannelGroup = internalconfig.RoutingChannelGroup
@@ -26,6 +28,9 @@ type OAuthModelAlias = internalconfig.OAuthModelAlias
 type PayloadConfig = internalconfig.PayloadConfig
 type PayloadRule = internalconfig.PayloadRule
 type PayloadFilterRule = internalconfig.PayloadFilterRule
+type PayloadReplaceRule = internalconfig.PayloadReplaceRule
+type PayloadReplaceTarget = internalconfig.PayloadReplaceTarget
+type PayloadReplacement = internalconfig.PayloadReplacement
 type PayloadModelRule = internalconfig.PayloadModelRule
 
 type GeminiKey = internalconfig.GeminiKey
@@ -41,6 +46,8 @@ type OllamaCloudKey = internalconfig.OllamaCloudKey
 type OllamaCloudModel = internalconfig.OllamaCloudModel
 type CommandCodeKey = internalconfig.CommandCodeKey
 type CommandCodeModel = internalconfig.CommandCodeModel
+type MetaKey = internalconfig.MetaKey
+type MetaModel = internalconfig.MetaModel
 type VertexCompatKey = internalconfig.VertexCompatKey
 type VertexCompatModel = internalconfig.VertexCompatModel
 type OpenAICompatibility = internalconfig.OpenAICompatibility
@@ -55,6 +62,7 @@ const (
 	DefaultClineBaseURL          = internalconfig.DefaultClineBaseURL
 	DefaultOllamaCloudBaseURL    = internalconfig.DefaultOllamaCloudBaseURL
 	DefaultCommandCodeBaseURL    = internalconfig.DefaultCommandCodeBaseURL
+	DefaultMetaBaseURL           = internalconfig.DefaultMetaBaseURL
 	DefaultPprofAddr             = internalconfig.DefaultPprofAddr
 
 	DistributionWeighted     = internalconfig.DistributionWeighted
@@ -62,10 +70,17 @@ const (
 	DistributionFillFirst    = internalconfig.DistributionFillFirst
 	DistributionResetAware   = internalconfig.DistributionResetAware
 	DefaultStickyMaxRequests = internalconfig.DefaultStickyMaxRequests
+	StickyRebindOnAny        = internalconfig.StickyRebindOnAny
+	StickyRebindOnQuota      = internalconfig.StickyRebindOnQuota
+	StickyRebindOnNever      = internalconfig.StickyRebindOnNever
 )
 
 func NormalizeDistribution(value string) string {
 	return internalconfig.NormalizeDistribution(value)
+}
+
+func NormalizeStickyRebindOn(value string) string {
+	return internalconfig.NormalizeStickyRebindOn(value)
 }
 
 func MigrateLegacyPriorities(priorities map[string]int) map[string]int {

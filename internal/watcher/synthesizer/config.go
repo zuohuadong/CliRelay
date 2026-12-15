@@ -42,6 +42,8 @@ func (s *ConfigSynthesizer) Synthesize(ctx *SynthesisContext) ([]*coreauth.Auth,
 	out = append(out, s.synthesizeOllamaCloudKeys(ctx)...)
 	// Command Code API Keys
 	out = append(out, s.synthesizeCommandCodeKeys(ctx)...)
+	// Meta Muse API Keys
+	out = append(out, s.synthesizeMetaKeys(ctx)...)
 	// OpenAI-compat
 	out = append(out, s.synthesizeOpenAICompat(ctx)...)
 	// Vertex-compat
@@ -139,6 +141,9 @@ func (s *ConfigSynthesizer) synthesizeClaudeKeys(ctx *SynthesisContext) []*corea
 		addConfigHeadersToAttrs(ck.Headers, attrs)
 		if ck.SkipAnthropicProcessing {
 			attrs["skip_anthropic_processing"] = "true"
+		}
+		if ck.UpstreamRequestCompression != nil {
+			attrs["upstream_request_compression"] = strconv.FormatBool(*ck.UpstreamRequestCompression)
 		}
 		proxyURL := strings.TrimSpace(ck.ProxyURL)
 		proxyID := strings.TrimSpace(ck.ProxyID)
@@ -700,6 +705,9 @@ func (s *ConfigSynthesizer) synthesizeVertexCompat(ctx *SynthesisContext) []*cor
 		}
 		if compat.Priority != 0 {
 			attrs["priority"] = strconv.Itoa(compat.Priority)
+		}
+		if compat.StreamFunctionCallArguments {
+			attrs["stream_function_call_arguments"] = "true"
 		}
 		if key != "" {
 			attrs["api_key"] = key

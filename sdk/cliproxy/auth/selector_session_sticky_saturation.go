@@ -89,6 +89,16 @@ func (n *stickyPickNote) holds(authID string) bool {
 // them when none has one, as AccountConcurrencyLimiter.FilterAvailableCandidates
 // returns them).
 func (s *SessionStickySelector) pick(ctx context.Context, provider, model string, opts cliproxyexecutor.Options, eligible, unsaturated []*Auth) (*Auth, error) {
+	return s.pickWithLookup(ctx, provider, model, opts, eligible, unsaturated, nil)
+}
+
+func (s *SessionStickySelector) pickWithLookup(
+	ctx context.Context,
+	provider, model string,
+	opts cliproxyexecutor.Options,
+	eligible, unsaturated []*Auth,
+	lookupAuth func(string) *Auth,
+) (*Auth, error) {
 	note := stickyPickNoteFrom(ctx)
 	key := sessionStickySelectionKey(provider, opts, sessionStickyKey(opts))
 	if key == "" || (note != nil && note.overflow) {
@@ -105,7 +115,9 @@ func (s *SessionStickySelector) pick(ctx context.Context, provider, model string
 	available = preferCodexWebsocketAuths(ctx, provider, available)
 
 	limits := stickyLimitsFromMetadata(opts.Metadata)
-	if bound := s.honour(ctx, key, model, available, limits, now); bound != nil {
+	bound, preserve := s.honour(ctx, key, model, available, limits, lookupAuth, now)
+	if bound != nil {
+		s.observeStickyWeightedPick(provider, model, opts, available, bound)
 		note.recordBinding(bound.ID, key)
 		return bound, nil
 	}
@@ -114,7 +126,7 @@ func (s *SessionStickySelector) pick(ctx context.Context, provider, model string
 	if err != nil {
 		return nil, err
 	}
-	if selected != nil && strings.TrimSpace(selected.ID) != "" {
+	if !preserve && selected != nil && strings.TrimSpace(selected.ID) != "" {
 		// The full list, not the narrowed one: a binding another process made
 		// first wins even while its account is saturated.
 		selected = s.bindSelected(ctx, key, selected, available, now)

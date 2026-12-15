@@ -52,6 +52,10 @@ type ClaudeKey struct {
 	// Enable this when the base URL points to a third-party Claude-compatible API.
 	// Default: false (Anthropic processing enabled).
 	SkipAnthropicProcessing bool `yaml:"skip-anthropic-processing,omitempty" json:"skip-anthropic-processing,omitempty"`
+
+	// UpstreamRequestCompression overrides global claude-upstream-request-compression
+	// for this API key when targeting https://api.anthropic.com.
+	UpstreamRequestCompression *bool `yaml:"upstream-request-compression,omitempty" json:"upstream-request-compression,omitempty"`
 }
 
 func (k ClaudeKey) GetAPIKey() string  { return k.APIKey }
@@ -520,3 +524,33 @@ type CommandCodeModel struct {
 
 func (m CommandCodeModel) GetName() string  { return m.Name }
 func (m CommandCodeModel) GetAlias() string { return m.Alias }
+
+const DefaultMetaBaseURL = "https://api.meta.ai/v1"
+
+// MetaKey represents a Meta Muse API key configuration.
+type MetaKey struct {
+	ID             string            `yaml:"id,omitempty" json:"id,omitempty"`
+	APIKey         string            `yaml:"api-key" json:"api-key"`
+	Name           string            `yaml:"name,omitempty" json:"name,omitempty"`
+	Disabled       bool              `yaml:"disabled,omitempty" json:"disabled,omitempty"`
+	Priority       int               `yaml:"priority,omitempty" json:"priority,omitempty"`
+	DisableCooling *bool             `yaml:"disable-cooling,omitempty" json:"disable-cooling,omitempty"`
+	Prefix         string            `yaml:"prefix,omitempty" json:"prefix,omitempty"`
+	BaseURL        string            `yaml:"base-url,omitempty" json:"base-url,omitempty"`
+	ProxyURL       string            `yaml:"proxy-url,omitempty" json:"proxy-url,omitempty"`
+	ProxyID        string            `yaml:"proxy-id,omitempty" json:"proxy-id,omitempty"`
+	Models         []MetaModel       `yaml:"models,omitempty" json:"models,omitempty"`
+	Headers        map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
+	ExcludedModels []string          `yaml:"excluded-models,omitempty" json:"excluded-models,omitempty"`
+}
+
+func (k MetaKey) GetAPIKey() string  { return k.APIKey }
+func (k MetaKey) GetBaseURL() string { return k.BaseURL }
+
+type MetaModel struct {
+	Name  string `yaml:"name" json:"name"`
+	Alias string `yaml:"alias,omitempty" json:"alias,omitempty"`
+}
+
+func (m MetaModel) GetName() string  { return m.Name }
+func (m MetaModel) GetAlias() string { return m.Alias }

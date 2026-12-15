@@ -16,6 +16,7 @@ import (
 	managementHandlers "github.com/router-for-me/CLIProxyAPI/v6/internal/api/handlers/management"
 	ampmodule "github.com/router-for-me/CLIProxyAPI/v6/internal/api/modules/amp"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/cluster/clusterruntime"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/codexlive"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/egresshealth"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/logging"
@@ -80,6 +81,9 @@ type Server struct {
 	// videoStore holds the clips a Zero Data Retention video team uploads to us
 	// instead of returning them through the status poll.
 	videoStore *videostore.Store
+
+	// codexLiveHandler serves Codex Live (/v1/live) and OpenAI Realtime (/v1/realtime*) WebRTC & WebSocket routes.
+	codexLiveHandler *codexlive.Handler
 
 	// managementRoutesRegistered tracks whether the management routes have been attached to the engine.
 	managementRoutesRegistered atomic.Bool
@@ -182,6 +186,9 @@ func (s *Server) Stop(ctx context.Context) error {
 	s.stopNodeMetrics()
 	s.stopConfigSync()
 	s.egress.Stop()
+	if s.codexLiveHandler != nil {
+		s.codexLiveHandler.Close()
+	}
 	if s.mgmt != nil {
 		s.mgmt.Close()
 	}

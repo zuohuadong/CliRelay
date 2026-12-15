@@ -37,7 +37,7 @@ func principalHasManagementRequestPermission(principal identity.Principal, metho
 	if permission != "" && principal.Has(permission) {
 		return true
 	}
-	relative := strings.TrimSuffix(strings.TrimPrefix(path, "/v0/management"), "/")
+	relative := strings.TrimSuffix(trimManagementPrefix(path), "/")
 	if method == http.MethodPost && strings.HasPrefix(relative, "/end-users/") &&
 		strings.Contains(relative, "/api-keys/") && strings.HasSuffix(relative, "/period-spending/reset") &&
 		principal.Has("end_users.write") {
@@ -52,7 +52,7 @@ func principalHasManagementRequestPermission(principal identity.Principal, metho
 // permissionForManagementRequest maps a management HTTP method+path to a
 // permission code. Unknown routes return "" so middleware fails closed.
 func permissionForManagementRequest(method, path string) string {
-	relative := strings.TrimPrefix(path, "/v0/management")
+	relative := trimManagementPrefix(path)
 	write := method != http.MethodGet && method != http.MethodHead
 	switch {
 	case relative == "/tenants" && method == http.MethodGet:
@@ -119,11 +119,18 @@ func permissionForManagementRequest(method, path string) string {
 		return "tenant.roles.update"
 	case strings.HasPrefix(relative, "/dashboard-summary"):
 		return "dashboard.read"
-	case strings.HasPrefix(relative, "/system-stats"), relative == "/cluster":
+	case strings.HasPrefix(relative, "/system-stats"), relative == "/cluster",
+		relative == "/server-id", strings.HasPrefix(relative, "/server/"):
 		return "system.status.read"
+	case relative == "/observability/logs" || strings.HasPrefix(relative, "/observability/logs/"):
+		if method == http.MethodDelete {
+			return "system.logs.delete"
+		}
+		return "system.logs.read"
 	// /metrics reports the whole platform's traffic, so only platform
 	// operators may switch it on or mint its token.
-	case strings.HasPrefix(relative, "/observability"):
+	case strings.HasPrefix(relative, "/observability"), relative == "/codex-live-media-relay",
+		relative == "/claude-upstream-request-compression":
 		if write {
 			return "system.config.write"
 		}
@@ -179,7 +186,7 @@ func permissionForManagementRequest(method, path string) string {
 			return "auth_files.write"
 		}
 		return "auth_files.read"
-	case strings.HasPrefix(relative, "/auth-files"), relative == "/vertex/import", relative == "/get-auth-status", strings.Contains(relative, "auth-url"), strings.Contains(relative, "oauth"):
+	case strings.HasPrefix(relative, "/auth-files"), strings.HasPrefix(relative, "/credentials"), relative == "/vertex/import", relative == "/get-auth-status", strings.Contains(relative, "auth-url"), strings.Contains(relative, "oauth"):
 		if relative == "/get-auth-status" || strings.Contains(relative, "auth-url") || strings.Contains(relative, "oauth") {
 			return "auth_files.oauth"
 		}
@@ -339,7 +346,7 @@ func permissionForManagementRequest(method, path string) string {
 			return "providers.write"
 		}
 		return "providers.read"
-	case strings.HasPrefix(relative, "/api-call"):
+	case strings.HasPrefix(relative, "/api-call"), relative == "/requests/api-call":
 		return "providers.test"
 	default:
 		// Fail closed: unmapped routes get no permission (middleware rejects "").

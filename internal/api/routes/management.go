@@ -55,5 +55,10 @@ func RegisterManagement(engine *gin.Engine, h *managementhandlers.Handler, opts 
 	registerManagementRuntimeTuningRoutes(mgmt, h)
 	registerManagementProviderRoutes(mgmt, h)
 	registerManagementAuthRoutes(mgmt, h)
+
+	mgmtV8 := engine.Group("/v8/management")
+	mgmtV8.Use(mgmtMiddlewares...)
+	registerManagementV8FacadeRoutes(mgmtV8, h)
+
 	registerPublicManagementRoutes(engine, h, opts)
 }

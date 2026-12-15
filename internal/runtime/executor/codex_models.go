@@ -79,6 +79,9 @@ func cloneCodexModels(models []*sdkmodelcatalog.ModelInfo) []*sdkmodelcatalog.Mo
 			if len(model.Thinking.Levels) > 0 {
 				thinkingClone.Levels = append([]string(nil), model.Thinking.Levels...)
 			}
+			if len(model.Thinking.Modes) > 0 {
+				thinkingClone.Modes = append([]string(nil), model.Thinking.Modes...)
+			}
 			clone.Thinking = &thinkingClone
 		}
 		out = append(out, &clone)

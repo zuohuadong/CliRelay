@@ -242,6 +242,7 @@ func (s *Server) refreshServerHandlers(cfg *config.Config) {
 			s.mgmt.SetAuthManager(s.handlers.AuthManager)
 		}
 	}
+	s.configureCodexLive(true)
 }
 
 func (s *Server) refreshAmpModule(oldCfg, cfg *config.Config) {

@@ -102,12 +102,16 @@ func (e *CodexExecutor) beginCodexIncrementalTurn(execCtx *ExecutionContext, bod
 		return nil
 	}
 	mode := e.cfg.CodexUpstreamIncrementalMode()
+	perCredWS := isCodexCredentialHTTPToWSEnabled(execCtx.Auth)
+	if perCredWS {
+		mode = config.CodexUpstreamIncrementalOn
+	}
 	if mode == config.CodexUpstreamIncrementalOff {
 		return nil
 	}
 	ctx := execCtx.Context
 	apiKey := apiKeyFromContext(ctx)
-	if mode == config.CodexUpstreamIncrementalOn && !e.cfg.CodexUpstreamIncrementalAllowsKey(apiKey) {
+	if !perCredWS && mode == config.CodexUpstreamIncrementalOn && !e.cfg.CodexUpstreamIncrementalAllowsKey(apiKey) {
 		mode = config.CodexUpstreamIncrementalShadow
 	}
 	turn := &codexIncrementalTurn{

@@ -181,6 +181,7 @@ func cloneInternalThinkingSupportToSDK(thinking *ThinkingSupport) *sdkmodelcatal
 		ZeroAllowed:    thinking.ZeroAllowed,
 		DynamicAllowed: thinking.DynamicAllowed,
 		Levels:         append([]string(nil), thinking.Levels...),
+		Modes:          append([]string(nil), thinking.Modes...),
 	}
 	// Claude registration goes through this bridge and back, so dropping the
 	// field here would send budget_tokens to models that reject it.
@@ -270,6 +271,7 @@ func cloneSDKThinkingSupportToInternal(thinking *sdkmodelcatalog.ThinkingSupport
 		ZeroAllowed:    thinking.ZeroAllowed,
 		DynamicAllowed: thinking.DynamicAllowed,
 		Levels:         append([]string(nil), thinking.Levels...),
+		Modes:          append([]string(nil), thinking.Modes...),
 	}
 	if thinking.Adaptive != nil {
 		out.Adaptive = &AdaptiveThinking{Off: thinking.Adaptive.Off, OffMaxLevel: thinking.Adaptive.OffMaxLevel}

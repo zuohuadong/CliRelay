@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
-	codexauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
@@ -139,7 +137,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		return resp, errAdmission
 	}
 
-	apiKey, baseURL := codexCreds(auth)
+	apiKey, baseURL, _ := codexCredsForContext(execCtx.Context, auth)
 	if baseURL == "" {
 		baseURL = "https://chatgpt.com/backend-api/codex"
 	}
@@ -306,7 +304,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 		return resp, errAdmission
 	}
 
-	apiKey, baseURL := codexCreds(auth)
+	apiKey, baseURL, _ := codexCredsForContext(execCtx.Context, auth)
 	if baseURL == "" {
 		baseURL = "https://chatgpt.com/backend-api/codex"
 	}
@@ -389,7 +387,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		return nil, errAdmission
 	}
 
-	apiKey, baseURL := codexCreds(auth)
+	apiKey, baseURL, _ := codexCredsForContext(execCtx.Context, auth)
 	if baseURL == "" {
 		baseURL = "https://chatgpt.com/backend-api/codex"
 	}
@@ -668,97 +666,6 @@ func newCodexResponsesIncompleteError() *cliproxyauth.Error {
 		Retryable:  true,
 		HTTPStatus: http.StatusBadGateway,
 	}
-}
-
-func (e *CodexExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-	if opts.Alt == "alpha/search" {
-		return cliproxyexecutor.Response{}, statusErr{code: http.StatusBadRequest, msg: "token counting is not supported for Alpha Search"}
-	}
-	execCtx := newExecutionContext(ctx, e.Identifier(), e.cfg, auth, req, opts, ExecutionOptions{
-		TargetFormat: sdktranslator.FromString("codex"),
-	})
-	to := execCtx.Execution.TargetFormat
-	body, _ := execCtx.TranslateRequestPair(req.Payload)
-
-	body, err := thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
-	if err != nil {
-		return cliproxyexecutor.Response{}, err
-	}
-
-	body = ensureTranslatedCodexModel(body, execCtx.BaseModel)
-	body = sanitizeCodexResponsesRequest(body)
-	sets := map[string][]byte{"stream": util.JSONBool(false)}
-	if !gjson.GetBytes(body, "instructions").Exists() {
-		sets["instructions"] = util.JSONString(extractSystemMessagesAsInstructions(execCtx.Request.Payload))
-	}
-	body = util.MutateTopLevelObject(body, sets, []string{
-		"previous_response_id",
-		"prompt_cache_retention",
-		"safety_identifier",
-	})
-
-	enc, err := tokenizerForCodexModel(execCtx.BaseModel)
-	if err != nil {
-		return cliproxyexecutor.Response{}, fmt.Errorf("codex executor: tokenizer init failed: %w", err)
-	}
-
-	count, err := countCodexInputTokens(enc, body)
-	if err != nil {
-		return cliproxyexecutor.Response{}, fmt.Errorf("codex executor: token counting failed: %w", err)
-	}
-
-	usageJSON := fmt.Sprintf(`{"response":{"usage":{"input_tokens":%d,"output_tokens":0,"total_tokens":%d}}}`, count, count)
-	translated := sdktranslator.TranslateTokenCount(execCtx.Context, to, execCtx.SourceFormat, count, []byte(usageJSON))
-	return cliproxyexecutor.Response{Payload: []byte(translated)}, nil
-}
-
-func (e *CodexExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
-	log.Debugf("codex executor: refresh called")
-	if auth == nil {
-		return nil, statusErr{code: 500, msg: "codex executor: auth is nil"}
-	}
-	var refreshToken string
-	if auth.Metadata != nil {
-		if v, ok := auth.Metadata["refresh_token"].(string); ok && v != "" {
-			refreshToken = v
-		}
-	}
-	if refreshToken == "" {
-		return auth, nil
-	}
-	// Refresh goes out through this credential's own proxy, failing closed if
-	// its bound proxy-pool entry is disabled or missing, and carries the same
-	// official Codex client identity as its inference requests.
-	proxyURL, errProxy := resolveAuthProxyURLStrict(e.cfg, auth)
-	if errProxy != nil {
-		return nil, errProxy
-	}
-	ua, originator := codexAuthClientIdentity(e.cfg, auth, ctx)
-	svc := codexauth.NewCodexAuthWithProxy(e.cfg, proxyURL).
-		WithClientIdentity(ua, originator).
-		WithRefreshReason(codexAuthRefreshReason(auth))
-	td, err := svc.RefreshTokensWithRetry(ctx, refreshToken, 3)
-	if err != nil {
-		return nil, err
-	}
-	if auth.Metadata == nil {
-		auth.Metadata = make(map[string]any)
-	}
-	auth.Metadata["id_token"] = td.IDToken
-	auth.Metadata["access_token"] = td.AccessToken
-	if td.RefreshToken != "" {
-		auth.Metadata["refresh_token"] = td.RefreshToken
-	}
-	if td.AccountID != "" {
-		auth.Metadata["account_id"] = td.AccountID
-	}
-	auth.Metadata["email"] = td.Email
-	// Use unified key in files
-	auth.Metadata["expired"] = td.Expire
-	auth.Metadata["type"] = "codex"
-	now := time.Now().Format(time.RFC3339)
-	auth.Metadata["last_refresh"] = now
-	return auth, nil
 }
 
 // maybeStripCodexHistoryDataURLImagesOnRequest shrinks multi-MB Desktop/Orca

@@ -66,6 +66,12 @@ func GetStaticModelDefinitionsByChannel(channel string) []*ModelInfo {
 		return GetCommandCodeModels()
 	case "devin":
 		return GetDevinModels()
+	case "meta", "muse", "muse-code":
+		return GetMetaModels()
+	case "copilot", "github-copilot":
+		return GetCopilotModels()
+	case "google-ultra", "google-ai-ultra":
+		return GetGoogleUltraModels()
 	case "antigravity":
 		cfg := GetAntigravityModelConfig()
 		if len(cfg) == 0 {
@@ -118,6 +124,9 @@ func LookupStaticModelInfo(modelID string) *ModelInfo {
 		GetClineModels(),
 		GetOllamaCloudModels(),
 		GetDevinModels(),
+		GetMetaModels(),
+		GetCopilotModels(),
+		GetGoogleUltraModels(),
 	}
 	for _, models := range allModels {
 		for _, m := range models {

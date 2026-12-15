@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -10,13 +11,14 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// SanitizePayloadRules validates raw JSON payload rule params and drops invalid rules.
+// SanitizePayloadRules validates raw JSON and replace payload rules and drops invalid rules.
 func (cfg *Config) SanitizePayloadRules() {
 	if cfg == nil {
 		return
 	}
 	cfg.Payload.DefaultRaw = sanitizePayloadRawRules(cfg.Payload.DefaultRaw, "default-raw")
 	cfg.Payload.OverrideRaw = sanitizePayloadRawRules(cfg.Payload.OverrideRaw, "override-raw")
+	cfg.Payload.Replace = sanitizePayloadReplaceRules(cfg.Payload.Replace)
 }
 
 func sanitizePayloadRawRules(rules []PayloadRule, section string) []PayloadRule {
@@ -513,6 +515,110 @@ func normalizeCommandCodeBaseURL(baseURL string) string {
 	base := strings.TrimSpace(baseURL)
 	if base == "" {
 		return DefaultCommandCodeBaseURL
+	}
+	return strings.TrimSuffix(base, "/")
+}
+
+func sanitizePayloadReplaceRules(rules []PayloadReplaceRule) []PayloadReplaceRule {
+	if len(rules) == 0 {
+		return rules
+	}
+	out := make([]PayloadReplaceRule, 0, len(rules))
+	for i := range rules {
+		rule := rules[i]
+		if err := rule.Validate(); err != nil {
+			log.WithFields(log.Fields{
+				"section":    "replace",
+				"rule_index": i + 1,
+				"reason":     err.Error(),
+			}).Warn("payload replace rule dropped: invalid configuration")
+			continue
+		}
+		validRegex := true
+		for _, item := range rule.Replacements {
+			src, _, isRegex, err := item.Resolve()
+			if err != nil {
+				validRegex = false
+				break
+			}
+			if isRegex {
+				if _, errCompile := regexp.Compile(src); errCompile != nil {
+					log.WithFields(log.Fields{
+						"section":    "replace",
+						"rule_index": i + 1,
+						"pattern":    src,
+						"reason":     errCompile.Error(),
+					}).Warn("payload replace rule dropped: invalid regex pattern")
+					validRegex = false
+					break
+				}
+			}
+		}
+		if !validRegex {
+			continue
+		}
+		out = append(out, rule)
+	}
+	return out
+}
+
+// SanitizeMetaKeys deduplicates and normalizes Meta Muse credentials.
+func (cfg *Config) SanitizeMetaKeys() {
+	if cfg == nil || len(cfg.MetaKey) == 0 {
+		return
+	}
+	seen := make(map[string]struct{}, len(cfg.MetaKey))
+	out := make([]MetaKey, 0, len(cfg.MetaKey))
+	for i := range cfg.MetaKey {
+		entry := cfg.MetaKey[i]
+		entry.APIKey = strings.TrimSpace(entry.APIKey)
+		if entry.APIKey == "" {
+			continue
+		}
+		entry.BaseURL = normalizeMetaBaseURL(entry.BaseURL)
+		seenKey := entry.APIKey + "\x00" + entry.BaseURL
+		if _, exists := seen[seenKey]; exists {
+			continue
+		}
+		seen[seenKey] = struct{}{}
+		entry.Name = strings.TrimSpace(entry.Name)
+		entry.Prefix = normalizeModelPrefix(entry.Prefix)
+		entry.ProxyURL = strings.TrimSpace(entry.ProxyURL)
+		entry.ProxyID = strings.TrimSpace(entry.ProxyID)
+		entry.Headers = NormalizeHeaders(entry.Headers)
+		entry.Models = NormalizeMetaModels(entry.Models)
+		entry.ExcludedModels = NormalizeExcludedModels(entry.ExcludedModels)
+		out = append(out, entry)
+	}
+	cfg.MetaKey = out
+}
+
+func NormalizeMetaModels(models []MetaModel) []MetaModel {
+	if len(models) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(models))
+	out := make([]MetaModel, 0, len(models))
+	for i := range models {
+		name := strings.TrimSpace(models[i].Name)
+		if name == "" {
+			continue
+		}
+		alias := strings.TrimSpace(models[i].Alias)
+		key := strings.ToLower(name)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, MetaModel{Name: name, Alias: alias})
+	}
+	return out
+}
+
+func normalizeMetaBaseURL(baseURL string) string {
+	base := strings.TrimSpace(baseURL)
+	if base == "" {
+		return DefaultMetaBaseURL
 	}
 	return strings.TrimSuffix(base, "/")
 }

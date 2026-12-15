@@ -22,6 +22,10 @@ type CodexExecutorOptions struct {
 	// asked after a transient capacity rejection. Nil means
 	// DefaultCodexCapacitySameAccountRetries; 0 disables the retries.
 	CapacitySameAccountRetries *int `yaml:"capacity-same-account-retries,omitempty" json:"capacity-same-account-retries,omitempty"`
+
+	// LiveMediaRelay configures the optional in-process Pion WebRTC media relay for
+	// Codex Live (/v1/live) and OpenAI Realtime (/v1/realtime/calls) voice calls.
+	LiveMediaRelay CodexLiveMediaRelayConfig `yaml:"live-media-relay,omitempty" json:"live-media-relay,omitempty"`
 }
 
 // CodexStreamBootstrapBuffering reports the deprecated compatibility value; the

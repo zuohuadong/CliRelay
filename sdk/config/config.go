@@ -14,6 +14,8 @@ type APIKeyEntry = bridgeconfig.APIKeyEntry
 type StreamingConfig = bridgeconfig.StreamingConfig
 
 type CodexExecutorOptions = bridgeconfig.CodexExecutorOptions
+type CodexLiveMediaRelayConfig = bridgeconfig.CodexLiveMediaRelayConfig
+type CodexLiveICEServerConfig = bridgeconfig.CodexLiveICEServerConfig
 type ResponsesWebsocketConfig = bridgeconfig.ResponsesWebsocketConfig
 type RoutingConfig = bridgeconfig.RoutingConfig
 type RoutingChannelGroup = bridgeconfig.RoutingChannelGroup
@@ -29,6 +31,9 @@ type OAuthModelAlias = bridgeconfig.OAuthModelAlias
 type PayloadConfig = bridgeconfig.PayloadConfig
 type PayloadRule = bridgeconfig.PayloadRule
 type PayloadFilterRule = bridgeconfig.PayloadFilterRule
+type PayloadReplaceRule = bridgeconfig.PayloadReplaceRule
+type PayloadReplaceTarget = bridgeconfig.PayloadReplaceTarget
+type PayloadReplacement = bridgeconfig.PayloadReplacement
 type PayloadModelRule = bridgeconfig.PayloadModelRule
 
 type GeminiKey = bridgeconfig.GeminiKey
@@ -44,6 +49,8 @@ type OllamaCloudKey = bridgeconfig.OllamaCloudKey
 type OllamaCloudModel = bridgeconfig.OllamaCloudModel
 type CommandCodeKey = bridgeconfig.CommandCodeKey
 type CommandCodeModel = bridgeconfig.CommandCodeModel
+type MetaKey = bridgeconfig.MetaKey
+type MetaModel = bridgeconfig.MetaModel
 type VertexCompatKey = bridgeconfig.VertexCompatKey
 type VertexCompatModel = bridgeconfig.VertexCompatModel
 type OpenAICompatibility = bridgeconfig.OpenAICompatibility
@@ -58,6 +65,7 @@ const (
 	DefaultClineBaseURL          = bridgeconfig.DefaultClineBaseURL
 	DefaultOllamaCloudBaseURL    = bridgeconfig.DefaultOllamaCloudBaseURL
 	DefaultCommandCodeBaseURL    = bridgeconfig.DefaultCommandCodeBaseURL
+	DefaultMetaBaseURL           = bridgeconfig.DefaultMetaBaseURL
 	DefaultPprofAddr             = bridgeconfig.DefaultPprofAddr
 
 	DistributionWeighted     = bridgeconfig.DistributionWeighted
@@ -65,10 +73,17 @@ const (
 	DistributionFillFirst    = bridgeconfig.DistributionFillFirst
 	DistributionResetAware   = bridgeconfig.DistributionResetAware
 	DefaultStickyMaxRequests = bridgeconfig.DefaultStickyMaxRequests
+	StickyRebindOnAny        = bridgeconfig.StickyRebindOnAny
+	StickyRebindOnQuota      = bridgeconfig.StickyRebindOnQuota
+	StickyRebindOnNever      = bridgeconfig.StickyRebindOnNever
 )
 
 func NormalizeDistribution(value string) string {
 	return bridgeconfig.NormalizeDistribution(value)
+}
+
+func NormalizeStickyRebindOn(value string) string {
+	return bridgeconfig.NormalizeStickyRebindOn(value)
 }
 
 func MigrateLegacyPriorities(priorities map[string]int) map[string]int {

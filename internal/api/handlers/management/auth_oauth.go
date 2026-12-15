@@ -231,7 +231,11 @@ func (h *Handler) tenantOAuthBindings(c *gin.Context) (
 	// through this one closure, so binding at this point covers all of them and
 	// leaves no provider to be forgotten when the next one is added.
 	proxyID := oauthProxyIDFromRequest(c)
+	targetExisting := h.findTenantAuthByFileName(tenantID, oauthReauthFileFromRequest(c))
 	saveRecord = func(ctx context.Context, record *coreauth.Auth) (string, error) {
+		if errTarget := validateTargetedReauthIdentity(targetExisting, record); errTarget != nil {
+			return "", errTarget
+		}
 		managementauthfiles.BindProxyID(record, proxyID)
 		return h.saveTenantTokenRecord(ctx, tenantID, record)
 	}
@@ -352,11 +356,14 @@ func (h *Handler) RequestCodexToken(c *gin.Context) {
 	effectiveExchangeProxy := resolveEffectiveOAuthExchangeProxy(codexCfg, proxyURL)
 	authDir, _, registerSession, completeProvider := h.tenantOAuthBindings(c)
 	proxyID := oauthProxyIDFromRequest(c)
+	existing := h.findTenantAuthByFileName(tenantID, oauthReauthFileFromRequest(c))
 	saveRecord := func(saveCtx context.Context, record *coreauth.Auth) (string, error) {
+		if errTarget := validateTargetedReauthIdentity(existing, record); errTarget != nil {
+			return "", errTarget
+		}
 		managementauthfiles.BindProxyID(record, proxyID)
 		return h.saveTenantTokenRecordWithExchangeProxy(saveCtx, tenantID, record, effectiveExchangeProxy, true)
 	}
-	existing := h.findTenantAuthByFileName(tenantID, oauthReauthFileFromRequest(c))
 	userAgent, originator := usage.ResolveCodexAccountClientIdentity(codexCfg, existing)
 
 	result, err := codexprovider.StartOAuthLogin(ctx, codexprovider.OAuthLoginOptions{

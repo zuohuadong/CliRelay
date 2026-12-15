@@ -150,16 +150,19 @@ func (s *Service) deleteGeminiKeyByIndex(index int) {
 }
 
 type ClaudeKeyPatch struct {
-	Name           *string                 `json:"name"`
-	APIKey         *string                 `json:"api-key"`
-	Prefix         *string                 `json:"prefix"`
-	BaseURL        *string                 `json:"base-url"`
-	ProxyURL       *string                 `json:"proxy-url"`
-	ProxyID        *string                 `json:"proxy-id"`
-	Models         *[]config.ClaudeModel   `json:"models"`
-	Headers        *map[string]string      `json:"headers"`
-	ExcludedModels *[]string               `json:"excluded-models"`
-	DisableCooling patchfield.NullableBool `json:"disable-cooling"`
+	Name                       *string                 `json:"name"`
+	APIKey                     *string                 `json:"api-key"`
+	Prefix                     *string                 `json:"prefix"`
+	BaseURL                    *string                 `json:"base-url"`
+	ProxyURL                   *string                 `json:"proxy-url"`
+	ProxyID                    *string                 `json:"proxy-id"`
+	Models                     *[]config.ClaudeModel   `json:"models"`
+	Headers                    *map[string]string      `json:"headers"`
+	ExcludedModels             *[]string               `json:"excluded-models"`
+	Cloak                      *config.CloakConfig     `json:"cloak"`
+	SkipAnthropicProcessing    *bool                   `json:"skip-anthropic-processing"`
+	UpstreamRequestCompression patchfield.NullableBool `json:"upstream-request-compression"`
+	DisableCooling             patchfield.NullableBool `json:"disable-cooling"`
 }
 
 func (s *Service) ClaudeKeys() []config.ClaudeKey {
@@ -252,6 +255,14 @@ func (s *Service) PatchClaudeKey(index *int, match *string, patch ClaudeKeyPatch
 	if patch.ExcludedModels != nil {
 		entry.ExcludedModels = config.NormalizeExcludedModels(*patch.ExcludedModels)
 	}
+	if patch.Cloak != nil {
+		cloakCopy := *patch.Cloak
+		entry.Cloak = &cloakCopy
+	}
+	if patch.SkipAnthropicProcessing != nil {
+		entry.SkipAnthropicProcessing = *patch.SkipAnthropicProcessing
+	}
+	patch.UpstreamRequestCompression.Apply(&entry.UpstreamRequestCompression)
 	patch.DisableCooling.Apply(&entry.DisableCooling)
 	NormalizeClaudeKey(&entry)
 	prev := append([]config.ClaudeKey(nil), s.cfg.ClaudeKey...)

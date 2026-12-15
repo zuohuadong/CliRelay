@@ -18,28 +18,29 @@ const (
 	SectionDefaultRaw  Section = "default-raw"
 	SectionOverride    Section = "override"
 	SectionOverrideRaw Section = "override-raw"
+	SectionReplace     Section = "replace"
 	SectionFilter      Section = "filter"
 )
 
 // What a param did.
 const (
-	ActionSet     = "set"
-	ActionRemoved = "removed"
-	ActionSkipped = "skipped"
+	ActionSet      = "set"
+	ActionReplaced = "replaced"
+	ActionRemoved  = "removed"
+	ActionSkipped  = "skipped"
 )
 
 // Why a param was skipped.
 const (
-	// A default rule leaves a field the client sent.
-	SkipPresent = "present"
-	// Defaults are first write wins: an earlier default rule wrote the field.
+	SkipPresent          = "present"
 	SkipAlreadyDefaulted = "already-defaulted"
-	// A filter path the body does not have.
-	SkipAbsent = "absent"
-	// The path is empty or cannot be written.
-	SkipInvalidPath = "invalid-path"
-	// A *-raw rule's value is missing.
-	SkipInvalidValue = "invalid-value"
+	SkipAbsent           = "absent"
+	SkipInvalidPath      = "invalid-path"
+	SkipInvalidValue     = "invalid-value"
+	SkipNonString        = "non-string"
+	SkipNoMatch          = "no-match"
+	SkipInvalidRegex     = "invalid-regex"
+	SkipInvalidTarget    = "invalid-target"
 )
 
 // Why a rule did not match.
@@ -188,6 +189,13 @@ func (t *tracer) set(path string, body []byte, value any, raw bool) {
 		}
 	}
 	t.param(ParamOutcome{Path: path, Action: ActionSet, Value: written})
+}
+
+func (t *tracer) replaced(path string, body []byte) {
+	if t == nil {
+		return
+	}
+	t.param(ParamOutcome{Path: path, Action: ActionReplaced, Value: gjson.GetBytes(body, path).Raw})
 }
 
 func (t *tracer) removed(path string) {

@@ -43,16 +43,32 @@ func onlyAllowedGroupName(allowedGroups map[string]struct{}) string {
 func scopedScheduling(cfg *runtimeConfigSnapshot, routeGroup string, allowedGroups map[string]struct{}) runtimeGroupScheduling {
 	if routeGroup = normalizeGroupName(routeGroup); routeGroup != "" {
 		if scheduling, ok := channelGroupScheduling(cfg, routeGroup); ok {
-			return scheduling
+			return mergeGlobalStickyDefaults(cfg, scheduling)
 		}
 		return globalScheduling(cfg)
 	}
 	if allowedGroup := onlyAllowedGroupName(allowedGroups); allowedGroup != "" {
 		if scheduling, ok := channelGroupScheduling(cfg, allowedGroup); ok {
-			return scheduling
+			return mergeGlobalStickyDefaults(cfg, scheduling)
 		}
 	}
 	return globalScheduling(cfg)
+}
+
+func mergeGlobalStickyDefaults(cfg *runtimeConfigSnapshot, scheduling runtimeGroupScheduling) runtimeGroupScheduling {
+	if cfg == nil || !scheduling.StickyEnabled {
+		return scheduling
+	}
+	if strings.TrimSpace(scheduling.StickyRebindOn) == "" && strings.TrimSpace(cfg.Routing.SessionAffinityRebindOn) != "" {
+		scheduling.StickyRebindOn = cfg.Routing.SessionAffinityRebindOn
+	}
+	if len(cfg.Routing.SessionAffinityRebindOnModels) > 0 {
+		merged := make([]string, 0, len(cfg.Routing.SessionAffinityRebindOnModels)+len(scheduling.StickyRebindOnModels))
+		merged = append(merged, cfg.Routing.SessionAffinityRebindOnModels...)
+		merged = append(merged, scheduling.StickyRebindOnModels...)
+		scheduling.StickyRebindOnModels = merged
+	}
+	return scheduling
 }
 
 // globalScheduling derives the fallback scheduling from the top-level routing
@@ -66,6 +82,8 @@ func globalScheduling(cfg *runtimeConfigSnapshot) runtimeGroupScheduling {
 	case "session-sticky":
 		scheduling.StickyEnabled = true
 		scheduling.StickyMax = sdkconfig.DefaultStickyMaxRequests
+		scheduling.StickyRebindOn = cfg.Routing.SessionAffinityRebindOn
+		scheduling.StickyRebindOnModels = cloneStringSlice(cfg.Routing.SessionAffinityRebindOnModels)
 	case "fill-first":
 		scheduling.Distribution = sdkconfig.DistributionFillFirst
 	}

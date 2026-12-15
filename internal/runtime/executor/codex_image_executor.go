@@ -138,6 +138,14 @@ func (e *CodexExecutor) executeImageGeneration(ctx context.Context, auth *clipro
 	if errAdmission := enforceCodexClientAdmission(execCtx.Context, e.cfg, auth); errAdmission != nil {
 		return cliproxyexecutor.Response{}, errAdmission
 	}
+	if isCodexImageGenerationDisabled(auth) {
+		return cliproxyexecutor.Response{}, &cliproxyauth.Error{
+			Code:       "image_generation_disabled",
+			Message:    "codex image generation is disabled for this credential",
+			Retryable:  true,
+			HTTPStatus: http.StatusServiceUnavailable,
+		}
+	}
 	apiKey, _ := codexCreds(auth)
 	if strings.TrimSpace(apiKey) == "" {
 		return cliproxyexecutor.Response{}, statusErr{code: http.StatusUnauthorized, msg: "codex image generation requires a Codex OAuth access token"}

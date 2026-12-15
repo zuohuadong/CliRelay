@@ -156,14 +156,15 @@ func (s *Service) DeleteOpenAICompatibilityByIndex(index int) bool {
 }
 
 type VertexCompatPatch struct {
-	APIKey         *string                     `json:"api-key"`
-	Prefix         *string                     `json:"prefix"`
-	BaseURL        *string                     `json:"base-url"`
-	ProxyURL       *string                     `json:"proxy-url"`
-	ProxyID        *string                     `json:"proxy-id"`
-	Headers        *map[string]string          `json:"headers"`
-	Models         *[]config.VertexCompatModel `json:"models"`
-	DisableCooling patchfield.NullableBool     `json:"disable-cooling"`
+	APIKey                      *string                     `json:"api-key"`
+	Prefix                      *string                     `json:"prefix"`
+	BaseURL                     *string                     `json:"base-url"`
+	ProxyURL                    *string                     `json:"proxy-url"`
+	ProxyID                     *string                     `json:"proxy-id"`
+	Headers                     *map[string]string          `json:"headers"`
+	StreamFunctionCallArguments *bool                       `json:"stream-function-call-arguments"`
+	Models                      *[]config.VertexCompatModel `json:"models"`
+	DisableCooling              patchfield.NullableBool     `json:"disable-cooling"`
 }
 
 func (s *Service) VertexCompatKeys() []config.VertexCompatKey {
@@ -238,6 +239,9 @@ func (s *Service) PatchVertexCompatKey(index *int, match *string, patch VertexCo
 	}
 	if patch.Headers != nil {
 		entry.Headers = config.NormalizeHeaders(*patch.Headers)
+	}
+	if patch.StreamFunctionCallArguments != nil {
+		entry.StreamFunctionCallArguments = *patch.StreamFunctionCallArguments
 	}
 	if patch.Models != nil {
 		entry.Models = append([]config.VertexCompatModel(nil), (*patch.Models)...)
@@ -323,6 +327,10 @@ func NormalizeVertexCompatKey(entry *config.VertexCompatKey) {
 		model := entry.Models[i]
 		model.Name = strings.TrimSpace(model.Name)
 		model.Alias = strings.TrimSpace(model.Alias)
+		model.DisplayName = strings.TrimSpace(model.DisplayName)
+		if model.MaxContextLength < 0 {
+			model.MaxContextLength = 0
+		}
 		if model.Name == "" || model.Alias == "" {
 			continue
 		}

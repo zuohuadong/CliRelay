@@ -24,6 +24,7 @@ type sessionStickyBinding struct {
 	// requests counts how many times this binding has been honoured. It bounds
 	// how long one conversation may pin a single upstream account.
 	requests   int
+	boundAt    time.Time
 	lastUsedAt time.Time
 }
 
@@ -35,8 +36,10 @@ type sessionStickyBinding struct {
 // running. Every new conversation, and every conversation whose binding was
 // released, is placed by the group's configured distribution.
 type SessionStickySelector struct {
-	mu       sync.Mutex
-	bindings map[string]*sessionStickyBinding
+	mu               sync.Mutex
+	bindings         map[string]*sessionStickyBinding
+	releasedSessions map[string]time.Time
+	releasedAuths    map[string]time.Time
 	// fallback is used when no distribution resolver is wired (SDK embedders
 	// constructing this selector directly).
 	fallback     Selector
@@ -61,26 +64,30 @@ func (s *SessionStickySelector) Pick(ctx context.Context, provider, model string
 }
 
 // honourBinding returns the bound auth when the binding is still valid, and
-// releases it otherwise. Releasing here (rather than only when the account goes
-// unavailable) is what stops a long session from burning one account until it
-// hits a 429.
-func (s *SessionStickySelector) honourBinding(key, model string, available []*Auth, limits stickyLimits, now time.Time) *Auth {
+// reports preserve=true when the bound account is temporarily unavailable under
+// a non-"any" rebind-on policy so this attempt falls back without overwriting
+// the session's sticky binding.
+func (s *SessionStickySelector) honourBinding(key, model string, available []*Auth, limits stickyLimits, lookupAuth func(string) *Auth, now time.Time) (*Auth, bool) {
 	if s == nil || key == "" {
-		return nil
+		return nil, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	binding, ok := s.bindings[key]
 	if !ok || binding == nil {
-		return nil
+		return nil, false
 	}
 	if !binding.expiresAt.IsZero() && now.After(binding.expiresAt) {
 		delete(s.bindings, key)
-		return nil
+		return nil, false
+	}
+	if s.isBindingInvalidatedByWatermarkLocked(key, binding.authID, binding.boundAt, now) {
+		delete(s.bindings, key)
+		return nil, false
 	}
 	if limits.maxRequests > 0 && binding.requests >= limits.maxRequests {
 		delete(s.bindings, key)
-		return nil
+		return nil, false
 	}
 
 	var bound *Auth
@@ -91,19 +98,22 @@ func (s *SessionStickySelector) honourBinding(key, model string, available []*Au
 		}
 	}
 	if bound == nil {
+		if shouldPreserveStickyBinding(binding.authID, model, limits, lookupAuth, now) {
+			return nil, true
+		}
 		delete(s.bindings, key)
-		return nil
+		return nil, false
 	}
 	if limits.releaseAtLoad > 0 && s.deps.quotaLoadRatio(bound, model) >= limits.releaseAtLoad {
 		delete(s.bindings, key)
-		return nil
+		return nil, false
 	}
 
 	binding.requests++
 	binding.lastUsedAt = now
 	binding.expiresAt = now.Add(sessionStickyTTL)
 	s.deps.observeSelection(bound, now)
-	return bound
+	return bound, false
 }
 
 func (s *SessionStickySelector) pickFallback(ctx context.Context, provider, model string, opts cliproxyexecutor.Options, auths []*Auth) (*Auth, error) {
@@ -131,10 +141,15 @@ func (s *SessionStickySelector) bind(key, authID string, now time.Time) {
 		s.bindings = make(map[string]*sessionStickyBinding)
 	}
 	s.evictIfNeededLocked(key, now)
+	boundAt := now
+	if prev := s.bindings[key]; prev != nil && prev.authID == authID && !prev.boundAt.IsZero() {
+		boundAt = prev.boundAt
+	}
 	s.bindings[key] = &sessionStickyBinding{
 		authID:     authID,
 		expiresAt:  now.Add(sessionStickyTTL),
 		requests:   1,
+		boundAt:    boundAt,
 		lastUsedAt: now,
 	}
 }

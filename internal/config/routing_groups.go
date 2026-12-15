@@ -180,6 +180,8 @@ func (cfg *Config) SanitizeRouting() {
 		return
 	}
 	cfg.Routing.Strategy = NormalizeRoutingStrategy(cfg.Routing.Strategy)
+	cfg.Routing.SessionAffinityRebindOn = normalizeOptionalStickyRebindOn(cfg.Routing.SessionAffinityRebindOn)
+	cfg.Routing.SessionAffinityRebindOnModels = normalizeStringList(cfg.Routing.SessionAffinityRebindOnModels, nil)
 
 	seenGroups := make(map[string]struct{}, len(cfg.Routing.ChannelGroups))
 	groups := make([]RoutingChannelGroup, 0, len(cfg.Routing.ChannelGroups))

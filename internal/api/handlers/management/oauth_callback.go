@@ -14,6 +14,7 @@ type oauthCallbackRequest struct {
 	Provider    string `json:"provider"`
 	RedirectURL string `json:"redirect_url"`
 	Code        string `json:"code"`
+	ClientID    string `json:"client_id"`
 	State       string `json:"state"`
 	Error       string `json:"error"`
 }
@@ -31,6 +32,10 @@ func (h *Handler) PostOAuthCallback(c *gin.Context) {
 			"code":   "invalid_request_body",
 			"error":  "OAuth 回调" + describeInvalidJSONBody(err),
 		})
+		return
+	}
+
+	if h.tryHandleSIWCCallback(c, req) {
 		return
 	}
 

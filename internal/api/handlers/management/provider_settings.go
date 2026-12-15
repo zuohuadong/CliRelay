@@ -114,7 +114,15 @@ func (h *ProviderKeysHandler) persistProviderSettings(c *gin.Context) bool {
 // an older backend that silently drops fields it does not know, so it only
 // offers a field listed here.
 func providerListBody(key string, list any) gin.H {
-	return gin.H{key: list, "capabilities": gin.H{"disable-cooling": true}}
+	return gin.H{
+		key: list,
+		"capabilities": gin.H{
+			"disable-cooling":                true,
+			"upstream-request-compression":   true,
+			"stream-function-call-arguments": true,
+			"max-context-length":             true,
+		},
+	}
 }
 
 // gemini-api-key: []GeminiKey

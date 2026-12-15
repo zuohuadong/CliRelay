@@ -8,6 +8,7 @@ import (
 const (
 	OAuthClientGemini      = "gemini"
 	OAuthClientAntigravity = "antigravity"
+	OAuthClientGoogleUltra = "google-ultra"
 
 	// GeminiCLIOAuthClientID and GeminiCLIOAuthClientSecret are the OAuth
 	// client credentials published by Google's Gemini CLI for Code Assist login.
@@ -24,18 +25,48 @@ const (
 
 	EnvAntigravityOAuthClientID     = "CLIRELAY_ANTIGRAVITY_OAUTH_CLIENT_ID"
 	EnvAntigravityOAuthClientSecret = "CLIRELAY_ANTIGRAVITY_OAUTH_CLIENT_SECRET"
+
+	EnvGoogleUltraOAuthClientID     = "CLIRELAY_GOOGLE_ULTRA_OAUTH_CLIENT_ID"
+	EnvGoogleUltraOAuthClientSecret = "CLIRELAY_GOOGLE_ULTRA_OAUTH_CLIENT_SECRET"
+	EnvGoogleUltraClientVersion     = "CLIRELAY_GOOGLE_ULTRA_CLIENT_VERSION"
 )
 
 // OAuthClients groups optional OAuth2 client credentials.
 type OAuthClients struct {
-	Gemini      OAuthClient `yaml:"gemini"`
-	Antigravity OAuthClient `yaml:"antigravity"`
+	Gemini      OAuthClient            `yaml:"gemini" json:"gemini,omitempty"`
+	Antigravity OAuthClient            `yaml:"antigravity" json:"antigravity,omitempty"`
+	GoogleUltra GoogleUltraOAuthClient `yaml:"google-ultra,omitempty" json:"google-ultra,omitempty"`
 }
 
 // OAuthClient stores a single OAuth2 client credential pair.
 type OAuthClient struct {
-	ClientID     string `yaml:"client-id"`
-	ClientSecret string `yaml:"client-secret"`
+	ClientID     string `yaml:"client-id" json:"client-id,omitempty"`
+	ClientSecret string `yaml:"client-secret" json:"client-secret,omitempty"`
+}
+
+// GoogleUltraOAuthClient stores Google AI Ultra OAuth credentials and attribution version.
+type GoogleUltraOAuthClient struct {
+	ClientID      string `yaml:"client-id,omitempty" json:"client-id,omitempty"`
+	ClientSecret  string `yaml:"client-secret,omitempty" json:"client-secret,omitempty"`
+	ClientVersion string `yaml:"client-version,omitempty" json:"client-version,omitempty"`
+}
+
+func (cfg *Config) GoogleUltraClientSettings() (clientID, clientSecret, clientVersion string) {
+	if cfg != nil {
+		clientID = strings.TrimSpace(cfg.OAuthClients.GoogleUltra.ClientID)
+		clientSecret = strings.TrimSpace(cfg.OAuthClients.GoogleUltra.ClientSecret)
+		clientVersion = strings.TrimSpace(cfg.OAuthClients.GoogleUltra.ClientVersion)
+	}
+	if clientID == "" {
+		clientID = strings.TrimSpace(os.Getenv(EnvGoogleUltraOAuthClientID))
+	}
+	if clientSecret == "" {
+		clientSecret = strings.TrimSpace(os.Getenv(EnvGoogleUltraOAuthClientSecret))
+	}
+	if clientVersion == "" {
+		clientVersion = strings.TrimSpace(os.Getenv(EnvGoogleUltraClientVersion))
+	}
+	return clientID, clientSecret, clientVersion
 }
 
 func (cfg *Config) OAuthClientCredentials(kind string) (clientID, clientSecret string) {
@@ -47,6 +78,9 @@ func (cfg *Config) OAuthClientCredentials(kind string) (clientID, clientSecret s
 		case OAuthClientAntigravity:
 			clientID = strings.TrimSpace(cfg.OAuthClients.Antigravity.ClientID)
 			clientSecret = strings.TrimSpace(cfg.OAuthClients.Antigravity.ClientSecret)
+		case OAuthClientGoogleUltra:
+			clientID, clientSecret, _ = cfg.GoogleUltraClientSettings()
+			return clientID, clientSecret
 		}
 	}
 
@@ -66,6 +100,10 @@ func (cfg *Config) OAuthClientCredentials(kind string) (clientID, clientSecret s
 		if clientSecret == "" {
 			clientSecret = strings.TrimSpace(os.Getenv(EnvAntigravityOAuthClientSecret))
 		}
+	case OAuthClientGoogleUltra:
+		clientID = strings.TrimSpace(os.Getenv(EnvGoogleUltraOAuthClientID))
+		clientSecret = strings.TrimSpace(os.Getenv(EnvGoogleUltraOAuthClientSecret))
+		return clientID, clientSecret
 	}
 
 	if strings.EqualFold(strings.TrimSpace(kind), OAuthClientGemini) {

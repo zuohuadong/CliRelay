@@ -80,39 +80,54 @@ func (d *schedulerDeps) sessionAffinity() SessionAffinityStore {
 }
 
 // honour returns the account bound to key when that binding still stands,
-// consulting the shared store when there is one.
-func (s *SessionStickySelector) honour(ctx context.Context, key, model string, available []*Auth, limits stickyLimits, now time.Time) *Auth {
+// consulting the shared store when there is one. When preserve=true, the caller
+// should serve this failover attempt elsewhere without overwriting key.
+func (s *SessionStickySelector) honour(ctx context.Context, key, model string, available []*Auth, limits stickyLimits, lookupAuth func(string) *Auth, now time.Time) (*Auth, bool) {
 	store := s.deps.sessionAffinity()
 	if store == nil {
-		return s.honourBinding(key, model, available, limits, now)
+		return s.honourBinding(key, model, available, limits, lookupAuth, now)
 	}
 	binding, err := store.Lookup(ctx, key, sessionStickyTTL)
 	if err != nil {
-		return s.honourBinding(key, model, available, limits, now)
+		return s.honourBinding(key, model, available, limits, lookupAuth, now)
 	}
 	if !binding.Found {
 		// A binding made here while the store was unreachable still stands
 		// locally; carry it into the store so every process follows it.
-		bound := s.honourBinding(key, model, available, limits, now)
+		bound, preserve := s.honourBinding(key, model, available, limits, lookupAuth, now)
 		if bound == nil {
-			return nil
+			return nil, preserve
 		}
-		return s.bindShared(ctx, store, key, bound, available, now)
+		return s.bindShared(ctx, store, key, bound, available, now), false
+	}
+
+	if s.isSharedBindingInvalidated(key, binding.AccountRef, available, lookupAuth, now) {
+		_ = store.Release(ctx, key, binding.AccountRef)
+		s.deleteBinding(key)
+		return nil, false
 	}
 
 	// The same release rules as the local table: request budget spent, the
 	// account no longer eligible, or its quota too far spent.
 	bound := findAuthByRef(available, binding.AccountRef)
-	if bound == nil ||
-		(limits.maxRequests > 0 && binding.Served >= limits.maxRequests) ||
+	if bound == nil {
+		if boundID := s.findBoundIDByRef(key, binding.AccountRef, lookupAuth); boundID != "" &&
+			shouldPreserveStickyBinding(boundID, model, limits, lookupAuth, now) {
+			return nil, true
+		}
+		_ = store.Release(ctx, key, binding.AccountRef)
+		s.deleteBinding(key)
+		return nil, false
+	}
+	if (limits.maxRequests > 0 && binding.Served >= limits.maxRequests) ||
 		(limits.releaseAtLoad > 0 && s.deps.quotaLoadRatio(bound, model) >= limits.releaseAtLoad) {
 		_ = store.Release(ctx, key, binding.AccountRef)
 		s.deleteBinding(key)
-		return nil
+		return nil, false
 	}
 	s.deps.observeSelection(bound, now)
 	s.mirrorBinding(key, bound.ID, binding.Served+1, now)
-	return bound
+	return bound, false
 }
 
 // bindSelected records a fresh selection for key and returns the account the

@@ -26,9 +26,11 @@ type runtimeConfigSnapshot struct {
 }
 
 type runtimeRoutingConfigSnapshot struct {
-	Strategy            string
-	IncludeDefaultGroup bool
-	ChannelGroups       []runtimeRoutingChannelGroup
+	Strategy                      string
+	IncludeDefaultGroup           bool
+	SessionAffinityRebindOn       string
+	SessionAffinityRebindOnModels []string
+	ChannelGroups                 []runtimeRoutingChannelGroup
 }
 
 type runtimeRoutingChannelGroup struct {
@@ -52,11 +54,13 @@ type runtimeRoutingChannelGroup struct {
 }
 
 type runtimeGroupScheduling struct {
-	Distribution   string
-	StickyEnabled  bool
-	StickyMax      int
-	StickyRelease  float64
-	ChannelWeights map[string]int
+	Distribution         string
+	StickyEnabled        bool
+	StickyMax            int
+	StickyRelease        float64
+	StickyRebindOn       string
+	StickyRebindOnModels []string
+	ChannelWeights       map[string]int
 }
 
 type runtimeChannelGroupMatch struct {
@@ -142,9 +146,11 @@ func newRuntimeConfigSnapshot(cfg *sdkconfig.Config) *runtimeConfigSnapshot {
 	}
 	return &runtimeConfigSnapshot{
 		Routing: runtimeRoutingConfigSnapshot{
-			Strategy:            normalizeOptionalRuntimeRoutingStrategy(cfg.Routing.Strategy),
-			IncludeDefaultGroup: cfg.Routing.IncludeDefaultGroup,
-			ChannelGroups:       cloneRuntimeRoutingChannelGroups(cfg.Routing.ChannelGroups),
+			Strategy:                      normalizeOptionalRuntimeRoutingStrategy(cfg.Routing.Strategy),
+			IncludeDefaultGroup:           cfg.Routing.IncludeDefaultGroup,
+			SessionAffinityRebindOn:       strings.TrimSpace(cfg.Routing.SessionAffinityRebindOn),
+			SessionAffinityRebindOnModels: cloneStringSlice(cfg.Routing.SessionAffinityRebindOnModels),
+			ChannelGroups:                 cloneRuntimeRoutingChannelGroups(cfg.Routing.ChannelGroups),
 		},
 		GeminiKey:           cloneRuntimeAPIKeyModelConfigs(cfg.GeminiKey),
 		ClaudeKey:           cloneRuntimeAPIKeyModelConfigs(cfg.ClaudeKey),
@@ -222,11 +228,13 @@ func cloneRuntimeGroupScheduling(group sdkconfig.RoutingChannelGroup) runtimeGro
 		scheduling.ChannelWeights = sdkconfig.MigrateLegacyPriorities(group.ChannelPriorities)
 	}
 	return runtimeGroupScheduling{
-		Distribution:   sdkconfig.NormalizeDistribution(scheduling.Distribution),
-		StickyEnabled:  scheduling.Sticky.Enabled,
-		StickyMax:      scheduling.Sticky.MaxRequests,
-		StickyRelease:  scheduling.Sticky.ReleaseAtLoad,
-		ChannelWeights: cloneStringIntMap(scheduling.ChannelWeights),
+		Distribution:         sdkconfig.NormalizeDistribution(scheduling.Distribution),
+		StickyEnabled:        scheduling.Sticky.Enabled,
+		StickyMax:            scheduling.Sticky.MaxRequests,
+		StickyRelease:        scheduling.Sticky.ReleaseAtLoad,
+		StickyRebindOn:       strings.TrimSpace(scheduling.Sticky.RebindOn),
+		StickyRebindOnModels: cloneStringSlice(scheduling.Sticky.RebindOnModels),
+		ChannelWeights:       cloneStringIntMap(scheduling.ChannelWeights),
 	}
 }
 

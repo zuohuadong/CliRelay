@@ -37,11 +37,13 @@ const (
 // resolved defaults for implicit groups such as "default", which have no stored
 // configuration of their own.
 type channelGroupScheduling struct {
-	Distribution        string         `json:"distribution"`
-	StickyEnabled       bool           `json:"sticky-enabled"`
-	StickyMaxRequests   int            `json:"sticky-max-requests,omitempty"`
-	StickyReleaseAtLoad float64        `json:"sticky-release-at-load,omitempty"`
-	ChannelWeights      map[string]int `json:"channel-weights,omitempty"`
+	Distribution         string         `json:"distribution"`
+	StickyEnabled        bool           `json:"sticky-enabled"`
+	StickyMaxRequests    int            `json:"sticky-max-requests,omitempty"`
+	StickyReleaseAtLoad  float64        `json:"sticky-release-at-load,omitempty"`
+	StickyRebindOn       string         `json:"sticky-rebind-on,omitempty"`
+	StickyRebindOnModels []string       `json:"sticky-rebind-on-models,omitempty"`
+	ChannelWeights       map[string]int `json:"channel-weights,omitempty"`
 }
 
 type channelGroupItem struct {
@@ -79,11 +81,13 @@ func schedulingItemFrom(group config.RoutingChannelGroup) channelGroupScheduling
 		scheduling = config.SchedulingFromLegacyGroup(group)
 	}
 	return channelGroupScheduling{
-		Distribution:        config.NormalizeDistribution(scheduling.Distribution),
-		StickyEnabled:       scheduling.Sticky.Enabled,
-		StickyMaxRequests:   scheduling.Sticky.MaxRequests,
-		StickyReleaseAtLoad: scheduling.Sticky.ReleaseAtLoad,
-		ChannelWeights:      scheduling.ChannelWeights,
+		Distribution:         config.NormalizeDistribution(scheduling.Distribution),
+		StickyEnabled:        scheduling.Sticky.Enabled,
+		StickyMaxRequests:    scheduling.Sticky.MaxRequests,
+		StickyReleaseAtLoad:  scheduling.Sticky.ReleaseAtLoad,
+		StickyRebindOn:       scheduling.Sticky.RebindOn,
+		StickyRebindOnModels: append([]string(nil), scheduling.Sticky.RebindOnModels...),
+		ChannelWeights:       scheduling.ChannelWeights,
 	}
 }
 
@@ -137,6 +141,9 @@ func collectChannelDescriptors(cfg *config.Config, auths []*coreauth.Auth) []cha
 		}
 		for _, entry := range cfg.CommandCodeKey {
 			push(entry.Name, entry.Prefix, "commandcode", providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("commandcode", nil))
+		}
+		for _, entry := range cfg.MetaKey {
+			push(entry.Name, entry.Prefix, "meta", entry.Disabled || providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("meta", nil))
 		}
 		for _, entry := range cfg.VertexCompatAPIKey {
 			push("", entry.Prefix, "vertex", false, channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("vertex", nil))
@@ -499,6 +506,7 @@ func reservedPathRoutePrefixes() []string {
 		"/v1",
 		"/v1beta",
 		"/v0",
+		"/v8",
 		"/api",
 		"/manage",
 		"/auth",

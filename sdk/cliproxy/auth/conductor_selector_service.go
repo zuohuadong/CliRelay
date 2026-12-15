@@ -184,6 +184,12 @@ func optionsForSelectionScope(opts cliproxyexecutor.Options, routeGroup string, 
 		if scheduling.StickyRelease > 0 {
 			meta[stickyReleaseAtLoadKey] = strconv.FormatFloat(scheduling.StickyRelease, 'f', -1, 64)
 		}
+		if strings.TrimSpace(scheduling.StickyRebindOn) != "" {
+			meta[stickyRebindOnKey] = strings.TrimSpace(scheduling.StickyRebindOn)
+		}
+		if len(scheduling.StickyRebindOnModels) > 0 {
+			meta[stickyRebindOnModelsKey] = strings.Join(scheduling.StickyRebindOnModels, ",")
+		}
 	}
 	next.Metadata = meta
 	return next
@@ -324,7 +330,9 @@ func (s selectorService) pickLocked(
 			// Stickiness also sees accounts at their concurrency limit: a binding
 			// stands while its account is saturated, and the request queues there
 			// (selector_session_sticky_saturation.go).
-			selected, errPick = sticky.pick(ctx, selectorProvider, scope.model, scopedOpts, candidates, unsaturated)
+			selected, errPick = sticky.pickWithLookup(ctx, selectorProvider, scope.model, scopedOpts, candidates, unsaturated, func(id string) *Auth {
+				return s.manager.auths[id]
+			})
 		} else {
 			selected, errPick = selector.Pick(ctx, selectorProvider, scope.model, scopedOpts, unsaturated)
 		}

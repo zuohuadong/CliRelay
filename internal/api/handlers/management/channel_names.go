@@ -155,6 +155,22 @@ func collectKnownChannelsWithPolicy(cfg *config.Config, auths []*coreauth.Auth, 
 				return nil, err
 			}
 		}
+		for _, entry := range cfg.CommandCodeKey {
+			if strings.TrimSpace(entry.APIKey) == "" {
+				continue
+			}
+			if err := addKnownChannelWithPolicy(known, entry.Name, entry.Name, "Command Code API key config", failOnConflict); err != nil {
+				return nil, err
+			}
+		}
+		for _, entry := range cfg.MetaKey {
+			if strings.TrimSpace(entry.APIKey) == "" {
+				continue
+			}
+			if err := addKnownChannelWithPolicy(known, entry.Name, entry.Name, "Meta API key config", failOnConflict); err != nil {
+				return nil, err
+			}
+		}
 		for _, entry := range cfg.OpenAICompatibility {
 			if strings.TrimSpace(entry.BaseURL) == "" {
 				continue

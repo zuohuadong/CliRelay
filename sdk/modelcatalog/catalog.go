@@ -37,6 +37,7 @@ type ThinkingSupport struct {
 	ZeroAllowed    bool              `json:"zero_allowed,omitempty"`
 	DynamicAllowed bool              `json:"dynamic_allowed,omitempty"`
 	Levels         []string          `json:"levels,omitempty"`
+	Modes          []string          `json:"modes,omitempty"`
 	Adaptive       *AdaptiveThinking `json:"adaptive,omitempty"`
 }
 

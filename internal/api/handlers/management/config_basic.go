@@ -39,7 +39,7 @@ func (h *Handler) GetConfig(c *gin.Context) {
 	}
 	tenantID := effectiveTenantID(c)
 	if tenantID == identity.SystemTenantID {
-		c.JSON(200, newConfigResponse(sanitizeConfigForAPI(h.cfg), h.cfg.RuntimeSettingState().Versions()))
+		writeJSONPayloadWithETag(c, newConfigResponse(sanitizeConfigForAPI(h.cfg), h.cfg.RuntimeSettingState().Versions()))
 		return
 	}
 	runtimeCfg := usage.BuildTenantRuntimeConfig(h.cfg, tenantID)
@@ -54,6 +54,7 @@ func (h *Handler) GetConfig(c *gin.Context) {
 		ClineKey:             runtimeCfg.ClineKey,
 		OllamaCloudKey:       runtimeCfg.OllamaCloudKey,
 		CommandCodeKey:       runtimeCfg.CommandCodeKey,
+		MetaKey:              runtimeCfg.MetaKey,
 		OpenAICompatibility:  runtimeCfg.OpenAICompatibility,
 		VertexCompatAPIKey:   runtimeCfg.VertexCompatAPIKey,
 		ClaudeHeaderDefaults: runtimeCfg.ClaudeHeaderDefaults,
@@ -71,7 +72,7 @@ func (h *Handler) GetConfig(c *gin.Context) {
 	if principal, ok := principalFromContext(c); ok && principal.PlatformAdmin {
 		copyProcessGlobalRuntimeToggles(h.cfg, tenantView)
 	}
-	c.JSON(200, newConfigResponse(sanitizeConfigForAPI(tenantView), runtimeCfg.RuntimeSettingState().Versions()))
+	writeJSONPayloadWithETag(c, newConfigResponse(sanitizeConfigForAPI(tenantView), runtimeCfg.RuntimeSettingState().Versions()))
 }
 
 // copyProcessGlobalRuntimeToggles copies host-wide runtime switches that the
@@ -95,6 +96,8 @@ func copyProcessGlobalRuntimeToggles(src, dst *config.Config) {
 	dst.QuotaExceeded = src.QuotaExceeded
 	dst.ForceModelPrefix = src.ForceModelPrefix
 	dst.ProxyURL = src.ProxyURL
+	dst.ClaudeUpstreamRequestCompression = src.ClaudeUpstreamRequestCompression
+	dst.SDKConfig.Codex.LiveMediaRelay = src.SDKConfig.Codex.LiveMediaRelay
 }
 
 // maskKey masks an API key / secret, preserving first 6 and last 4 characters.
@@ -227,6 +230,15 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 		copy.CommandCodeKey[i].ExcludedModels = nil
 	}
 
+	// Mask Meta API keys, names, URLs, and exclusions
+	for i := range copy.MetaKey {
+		copy.MetaKey[i].APIKey = maskKey(copy.MetaKey[i].APIKey)
+		copy.MetaKey[i].Name = maskName(copy.MetaKey[i].Name)
+		copy.MetaKey[i].BaseURL = maskBaseURL(copy.MetaKey[i].BaseURL)
+		copy.MetaKey[i].ProxyURL = maskBaseURL(copy.MetaKey[i].ProxyURL)
+		copy.MetaKey[i].ExcludedModels = nil
+	}
+
 	// Mask OpenAI compatibility API keys, names, URLs, and models
 	for i := range copy.OpenAICompatibility {
 		copy.OpenAICompatibility[i].Name = maskName(copy.OpenAICompatibility[i].Name)
@@ -273,6 +285,10 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	copy.ProxyURL = maskBaseURL(copy.ProxyURL)
 	for i := range copy.ProxyPool {
 		copy.ProxyPool[i].URL = maskProxyPoolURL(copy.ProxyPool[i].URL)
+	}
+
+	for i := range copy.Codex.LiveMediaRelay.ICEServers {
+		copy.Codex.LiveMediaRelay.ICEServers[i].Credential = maskKey(copy.Codex.LiveMediaRelay.ICEServers[i].Credential)
 	}
 
 	return &copy
@@ -449,6 +465,10 @@ func (h *Handler) PutConfigYAML(c *gin.Context) {
 		return
 	}
 	h.mu.Lock()
+	if !checkConfigFileIfMatch(c, h.configFilePath) {
+		h.mu.Unlock()
+		return
+	}
 	// Store the runtime settings the YAML spells out before writing the file,
 	// all in one transaction. The database owns them: the reload after this
 	// save, the watcher and a restart all apply the stored value and strip the
@@ -489,6 +509,7 @@ func (h *Handler) PutConfigYAML(c *gin.Context) {
 	h.cfg = newCfg
 	mutated := h.onConfigMutated
 	h.mu.Unlock()
+	setConfigFileETagHeader(c, h.configFilePath)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "changed": []string{"config"}})
 	if mutated != nil {
 		mutated(newCfg)
@@ -537,6 +558,9 @@ func (h *Handler) GetConfigYAML(c *gin.Context) {
 	c.Header("Content-Type", "application/yaml; charset=utf-8")
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
+	if writeBytesETagAndCheckNotModified(c, data) {
+		return
+	}
 	// Write raw bytes as-is
 	_, _ = c.Writer.Write(data)
 }

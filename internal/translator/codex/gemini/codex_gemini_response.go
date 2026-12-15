@@ -124,10 +124,7 @@ func ConvertCodexResponseToGemini(_ context.Context, modelName string, originalR
 	} else if typeStr == "response.completed" || typeStr == "response.incomplete" { // Handle response completion with usage metadata
 		// Gemini clients expect the last chunk to say why the reply ended.
 		template, _ = sjson.Set(template, "candidates.0.finishReason", codexGeminiFinishReason(rootResult.Get("response")))
-		template, _ = sjson.Set(template, "usageMetadata.promptTokenCount", rootResult.Get("response.usage.input_tokens").Int())
-		template, _ = sjson.Set(template, "usageMetadata.candidatesTokenCount", rootResult.Get("response.usage.output_tokens").Int())
-		totalTokens := rootResult.Get("response.usage.input_tokens").Int() + rootResult.Get("response.usage.output_tokens").Int()
-		template, _ = sjson.Set(template, "usageMetadata.totalTokenCount", totalTokens)
+		template = setGeminiUsageMetadataFromCodexUsage(template, rootResult.Get("response.usage"))
 	} else {
 		return []string{}
 	}
@@ -182,15 +179,7 @@ func ConvertCodexResponseToGeminiNonStream(_ context.Context, modelName string, 
 		}
 
 		// Set usage metadata
-		if usage := responseData.Get("usage"); usage.Exists() {
-			inputTokens := usage.Get("input_tokens").Int()
-			outputTokens := usage.Get("output_tokens").Int()
-			totalTokens := inputTokens + outputTokens
-
-			template, _ = sjson.Set(template, "usageMetadata.promptTokenCount", inputTokens)
-			template, _ = sjson.Set(template, "usageMetadata.candidatesTokenCount", outputTokens)
-			template, _ = sjson.Set(template, "usageMetadata.totalTokenCount", totalTokens)
-		}
+		template = setGeminiUsageMetadataFromCodexUsage(template, responseData.Get("usage"))
 
 		// Process output content to build parts array
 		var pendingFunctionCalls []string
@@ -313,4 +302,48 @@ func GeminiTokenCount(ctx context.Context, count int64) string {
 // response: MAX_TOKENS or SAFETY for one the upstream cut short, else STOP.
 func codexGeminiFinishReason(response gjson.Result) string {
 	return translatorcommon.StopReasonFromResponses(response.Get("status").String(), response.Get("incomplete_details.reason").String()).Gemini()
+}
+
+// setGeminiUsageMetadataFromCodexUsage maps OpenAI Responses API usage fields
+// onto Gemini UsageMetadata semantics:
+//   - promptTokenCount: total input tokens (including cached tokens)
+//   - cachedContentTokenCount: cached read tokens from input_tokens_details.cached_tokens
+//   - thoughtsTokenCount: reasoning tokens from output_tokens_details.reasoning_tokens
+//   - candidatesTokenCount: visible output tokens (output_tokens - reasoning_tokens)
+//   - totalTokenCount: total_tokens when provided, else prompt + candidates + thoughts
+func setGeminiUsageMetadataFromCodexUsage(template string, usage gjson.Result) string {
+	if !usage.Exists() || !usage.IsObject() {
+		return template
+	}
+	inputTokens := usage.Get("input_tokens").Int()
+	outputTokens := usage.Get("output_tokens").Int()
+	cachedTokens := usage.Get("input_tokens_details.cached_tokens").Int()
+	reasoningTokens := usage.Get("output_tokens_details.reasoning_tokens").Int()
+
+	candidatesTokens := outputTokens
+	if reasoningTokens > 0 {
+		candidatesTokens = outputTokens - reasoningTokens
+		if candidatesTokens < 0 {
+			candidatesTokens = 0
+		}
+	}
+
+	totalTokens := usage.Get("total_tokens").Int()
+	if totalTokens <= 0 {
+		totalTokens = inputTokens + candidatesTokens
+		if reasoningTokens > 0 {
+			totalTokens += reasoningTokens
+		}
+	}
+
+	template, _ = sjson.Set(template, "usageMetadata.promptTokenCount", inputTokens)
+	template, _ = sjson.Set(template, "usageMetadata.candidatesTokenCount", candidatesTokens)
+	template, _ = sjson.Set(template, "usageMetadata.totalTokenCount", totalTokens)
+	if cachedTokens > 0 {
+		template, _ = sjson.Set(template, "usageMetadata.cachedContentTokenCount", cachedTokens)
+	}
+	if reasoningTokens > 0 {
+		template, _ = sjson.Set(template, "usageMetadata.thoughtsTokenCount", reasoningTokens)
+	}
+	return template
 }

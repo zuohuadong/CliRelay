@@ -33,6 +33,7 @@ func (cfg *Config) EnsureProviderStableIDsDeterministic(seed string) bool {
 	ensureStableIDs(d, "cline", cfg.ClineKey, func(v *ClineKey) *string { return &v.ID })
 	ensureStableIDs(d, "ollama-cloud", cfg.OllamaCloudKey, func(v *OllamaCloudKey) *string { return &v.ID })
 	ensureStableIDs(d, "commandcode", cfg.CommandCodeKey, func(v *CommandCodeKey) *string { return &v.ID })
+	ensureStableIDs(d, "meta", cfg.MetaKey, func(v *MetaKey) *string { return &v.ID })
 	for i := range cfg.OpenAICompatibility {
 		ensureStableIDs(d, "openai-compatibility", cfg.OpenAICompatibility[i:i+1], func(v *OpenAICompatibility) *string { return &v.ID }, i)
 		ensureStableIDs(d, "openai-compatibility/"+strconv.Itoa(i)+"/api-key-entries", cfg.OpenAICompatibility[i].APIKeyEntries,

@@ -65,6 +65,9 @@ func (cfg *Config) EnsureProviderStableIDs() bool {
 	for i := range cfg.CommandCodeKey {
 		ensure(&cfg.CommandCodeKey[i].ID)
 	}
+	for i := range cfg.MetaKey {
+		ensure(&cfg.MetaKey[i].ID)
+	}
 	for i := range cfg.OpenAICompatibility {
 		ensure(&cfg.OpenAICompatibility[i].ID)
 		for j := range cfg.OpenAICompatibility[i].APIKeyEntries {
@@ -91,6 +94,7 @@ func PreserveMissingProviderStableIDs(previous, next *Config) {
 	preserveIDs(previous.ClineKey, next.ClineKey, func(v *ClineKey) *string { return &v.ID })
 	preserveIDs(previous.OllamaCloudKey, next.OllamaCloudKey, func(v *OllamaCloudKey) *string { return &v.ID })
 	preserveIDs(previous.CommandCodeKey, next.CommandCodeKey, func(v *CommandCodeKey) *string { return &v.ID })
+	preserveIDs(previous.MetaKey, next.MetaKey, func(v *MetaKey) *string { return &v.ID })
 	preserveIDs(previous.VertexCompatAPIKey, next.VertexCompatAPIKey, func(v *VertexCompatKey) *string { return &v.ID })
 	preserveIDs(previous.OpenAICompatibility, next.OpenAICompatibility, func(v *OpenAICompatibility) *string { return &v.ID })
 	for i := range next.OpenAICompatibility {

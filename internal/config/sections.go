@@ -144,6 +144,14 @@ type RoutingConfig struct {
 	// VirtualModels are model names served from one of several real models
 	// (routing_virtual_models.go).
 	VirtualModels []VirtualModel `yaml:"virtual-models,omitempty" json:"virtual-models,omitempty"`
+
+	// SessionAffinityRebindOn configures the global sticky failure rebind policy:
+	// "any" (default), "quota" (only quota/auth/permission failures), or "never".
+	SessionAffinityRebindOn string `yaml:"session-affinity-rebind-on,omitempty" json:"session-affinity-rebind-on,omitempty"`
+
+	// SessionAffinityRebindOnModels lists models that always use the "never"
+	// rebind policy regardless of SessionAffinityRebindOn.
+	SessionAffinityRebindOnModels []string `yaml:"session-affinity-rebind-on-models,omitempty" json:"session-affinity-rebind-on-models,omitempty"`
 }
 
 // OAuthModelAlias defines a model ID alias for a specific channel.
@@ -223,6 +231,8 @@ type PayloadConfig struct {
 	Override []PayloadRule `yaml:"override" json:"override"`
 	// OverrideRaw defines rules that always set raw JSON values, overwriting any existing values.
 	OverrideRaw []PayloadRule `yaml:"override-raw" json:"override-raw"`
+	// Replace defines ordered literal and Go RE2 regex text replacements.
+	Replace []PayloadReplaceRule `yaml:"replace,omitempty" json:"replace,omitempty"`
 	// Filter defines rules that remove parameters from the payload by JSON path.
 	Filter []PayloadFilterRule `yaml:"filter" json:"filter"`
 }
@@ -329,4 +339,15 @@ type CloakConfig struct {
 	// CacheUserID controls whether Claude user_id values are cached per API key.
 	// When false, a fresh random user_id is generated for every request.
 	CacheUserID *bool `yaml:"cache-user-id,omitempty" json:"cache-user-id,omitempty"`
+
+	// Entrypoint selects the cloaked Claude Code entrypoint ("cli" or "sdk-cli").
+	Entrypoint string `yaml:"entrypoint,omitempty" json:"entrypoint,omitempty"`
+
+	// SystemPromptPrefix inserts an inline or local-file (<= 1 MiB) system block
+	// right after the Claude Code identity prompt on cloaked requests.
+	SystemPromptPrefix string `yaml:"system-prompt-prefix,omitempty" json:"system-prompt-prefix,omitempty"`
+
+	// CallerSystemAsReminder relocates caller system prompts into the first user
+	// message as <system-reminder> blocks to keep turn-1 prefix cache stable.
+	CallerSystemAsReminder bool `yaml:"caller-system-as-reminder,omitempty" json:"caller-system-as-reminder,omitempty"`
 }

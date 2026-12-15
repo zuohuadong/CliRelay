@@ -43,9 +43,64 @@ func (e *GeminiVertexExecutor) buildVertexPayload(execCtx *ExecutionContext) ([]
 	}
 
 	body = fixGeminiImageAspectRatio(execCtx.BaseModel, body)
+	if execCtx.Execution.TranslateAsStream {
+		body = enableVertexStreamingArguments(body, execCtx.Auth, execCtx.SourceFormat)
+	}
 	body = execCtx.ApplyPayloadConfig(body, originalTranslated)
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 	return body, nil
+}
+
+func enableVertexStreamingArguments(body []byte, auth *cliproxyauth.Auth, format sdktranslator.Format) []byte {
+	if auth == nil || len(body) == 0 {
+		return body
+	}
+	enabled := false
+	if auth.Metadata != nil {
+		if b, ok := auth.Metadata["stream_function_call_arguments"].(bool); ok && b {
+			enabled = true
+		}
+	}
+	if !enabled && (auth.Attributes == nil || auth.Attributes["stream_function_call_arguments"] != "true") {
+		return body
+	}
+	fmtStr := format.String()
+	if fmtStr != "openai-response" && fmtStr != "responses" && fmtStr != "gemini" {
+		return body
+	}
+	tools := gjson.GetBytes(body, "tools")
+	if !tools.IsArray() {
+		return body
+	}
+	hasFuncDecls := false
+	tools.ForEach(func(_, tool gjson.Result) bool {
+		if tool.Get("functionDeclarations.0").Exists() || tool.Get("function_declarations.0").Exists() {
+			hasFuncDecls = true
+			return false
+		}
+		return true
+	})
+	if !hasFuncDecls {
+		return body
+	}
+	root := "toolConfig"
+	if gjson.GetBytes(body, "tool_config").Exists() {
+		root = "tool_config"
+	}
+	path := root + ".functionCallingConfig"
+	if gjson.GetBytes(body, root+".function_calling_config").Exists() {
+		path = root + ".function_calling_config"
+	}
+	field := ".streamFunctionCallArguments"
+	if gjson.GetBytes(body, path+".stream_function_call_arguments").Exists() ||
+		(path == root+".function_calling_config" && !gjson.GetBytes(body, path+field).Exists()) {
+		field = ".stream_function_call_arguments"
+	}
+	updated, err := sjson.SetBytes(body, path+field, true)
+	if err != nil {
+		return body
+	}
+	return updated
 }
 
 func (e *GeminiVertexExecutor) buildVertexCountTokensPayload(execCtx *ExecutionContext) ([]byte, error) {

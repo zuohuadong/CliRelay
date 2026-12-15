@@ -175,6 +175,26 @@ func (s *RoundRobinSelector) ensureCursorKey(key string, limit int) {
 	}
 }
 
+// observeStickyPick updates smooth-weighted credits when session stickiness
+// honours an existing binding without invoking RoundRobinSelector.Pick.
+func (s *RoundRobinSelector) observeStickyPick(provider, model string, opts cliproxyexecutor.Options, available []*Auth, picked *Auth) {
+	if s == nil || picked == nil || len(available) == 0 {
+		return
+	}
+	if groups, parentOrder := groupByVirtualParent(available); len(parentOrder) > 1 && len(groups) > 0 {
+		return
+	}
+	s.mu.Lock()
+	limit := s.maxKeys
+	if limit <= 0 {
+		limit = 4096
+	}
+	weightedKey := weightedSelectionKey(provider, model, opts)
+	s.weighted = ensureWeightedState(s.weighted, weightedKey, limit)
+	observeWeightedStickyPick(s.weighted, weightedKey, available, picked)
+	s.mu.Unlock()
+}
+
 // groupByVirtualParent groups auths by their gemini_virtual_parent attribute.
 // Returns a map of parentID -> auths and a sorted slice of parent IDs for stable iteration.
 // Only auths with a non-empty gemini_virtual_parent are grouped; if any auth lacks

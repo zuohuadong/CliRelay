@@ -166,9 +166,16 @@ type Config struct {
 	// CommandCodeKey defines Command Code Provider API key configurations.
 	CommandCodeKey []CommandCodeKey `yaml:"commandcode-api-key" json:"commandcode-api-key"`
 
+	// MetaKey defines Meta Muse API key configurations.
+	MetaKey []MetaKey `yaml:"meta-api-key,omitempty" json:"meta-api-key,omitempty"`
+
 	// ClaudeHeaderDefaults configures default header values for Claude API requests.
 	// These are used as fallbacks when the client does not send its own headers.
 	ClaudeHeaderDefaults ClaudeHeaderDefaults `yaml:"claude-header-defaults" json:"claude-header-defaults"`
+
+	// ClaudeUpstreamRequestCompression enables opt-in gzip compression for Claude
+	// request bodies >= 4096 bytes sent to https://api.anthropic.com.
+	ClaudeUpstreamRequestCompression bool `yaml:"claude-upstream-request-compression,omitempty" json:"claude-upstream-request-compression,omitempty"`
 
 	// KimiHeaderDefaults configures default header values for Kimi API requests.
 	// These control how requests appear in the Kimi console (e.g., User-Agent as source).

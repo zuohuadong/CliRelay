@@ -84,7 +84,10 @@ type Handler struct {
 	// secretMasking overrides the process-wide secret masking settings in tests.
 	secretMasking *contentmoderation.SecretMaskingRegistry
 	// billingSvc serves tenant payment settings, plans, bindings, orders and XunhuPay webhooks.
-	billingSvc *billing.Service
+	billingSvc      *billing.Service
+	codexLiveStatus func() any
+	serverIDMu      sync.Mutex
+	serverIDValue   string
 }
 
 type trendCacheEntry struct {
@@ -309,6 +312,7 @@ func (h *Handler) authenticateSessionToken(c *gin.Context, token string) bool {
 		return false
 	}
 	c.Set(managementPrincipalKey, principal)
+	c.Header("X-CPA-SERVER-ID", h.serverID())
 	h.nextWithManagementAudit(c)
 	return true
 }

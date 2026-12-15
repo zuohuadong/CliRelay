@@ -26,6 +26,8 @@ func registerManagementAuthRoutes(group *gin.RouterGroup, h *managementhandlers.
 	group.POST("/auth-files/model-cooldown/clear", h.PostAuthFileModelCooldownClear)
 	// Consumes a Codex rate-limit reset credit directly from the backend.
 	group.POST("/auth-files/reset-credit", h.PostAuthFileResetCredit)
+	// Account-pinned 1-token isolated inference verification.
+	group.POST("/auth-files/verify", h.PostAuthFileVerify)
 	// Platform sharing of the system tenant's credentials (platform admins only).
 	group.PUT("/auth-files/sharing", h.PutAuthFileSharing)
 	group.POST("/vertex/import", h.ImportVertexCredential)
@@ -40,10 +42,16 @@ func registerManagementAuthRoutes(group *gin.RouterGroup, h *managementhandlers.
 	group.GET("/devin-auth-url", h.RequestDevinToken)
 	group.GET("/devin-oauth-callback", h.HandleDevinOAuthCallback)
 	group.POST("/devin-oauth-import", h.ImportDevinSessionToken)
+	group.GET("/meta-auth-url", h.RequestMetaToken)
+	group.GET("/copilot-auth-url", h.RequestCopilotToken)
+	group.GET("/google-ultra-auth-url", h.RequestGoogleUltraToken)
 	group.GET("/iflow-auth-url", h.RequestIFlowToken)
 	group.POST("/iflow-auth-url", h.RequestIFlowCookieToken)
 	group.POST("/oauth-callback", h.PostOAuthCallback)
 	group.GET("/get-auth-status", h.GetAuthStatus)
+	group.POST("/oauth/siwc/bind", h.StartSIWCBind)
+	group.GET("/oauth/siwc/status", h.GetSIWCStatus)
+	group.DELETE("/oauth/session", h.CancelOAuthSession)
 
 	// Adding an account from a credential the operator already holds, rather
 	// than by signing in. "oauth-import" keeps these on the auth_files.oauth

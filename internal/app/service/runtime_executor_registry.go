@@ -38,19 +38,10 @@ func SyncConfigDerivedAuths(base *config.Config, coreManager *coreauth.Manager) 
 	}
 }
 
-// SyncConfigDerivedAuthsForTenant reconciles config-backed credentials inside one tenant namespace.
 func SyncConfigDerivedAuthsForTenant(base *config.Config, coreManager *coreauth.Manager, tenantID string) {
 	syncConfigDerivedAuthsForTenant(base, coreManager, tenantID, true)
 }
 
-// SyncConfigDerivedAuthsForTenantInPlace reconciles config-backed credentials
-// like SyncConfigDerivedAuthsForTenant, but instead of rebinding every
-// executor of the tenant it only registers executors that are missing.
-// Rebinding replaces executors, which closes their upstream sessions (Codex
-// websockets); a peer that merely learned about a provider-key change from
-// another node must not cut its users' sessions for that. It is correct when
-// the executors read the configuration they were bound with by reference, as
-// the system tenant's do.
 func SyncConfigDerivedAuthsForTenantInPlace(base *config.Config, coreManager *coreauth.Manager, tenantID string) {
 	syncConfigDerivedAuthsForTenant(base, coreManager, tenantID, false)
 }
@@ -133,8 +124,6 @@ func syncConfigDerivedAuthsForTenant(base *config.Config, coreManager *coreauth.
 	ensureTenantExecutors(base, coreManager, tenantID)
 }
 
-// ensureTenantExecutors registers an executor for every provider of the
-// tenant that has none yet, leaving existing executors in place.
 func ensureTenantExecutors(base *config.Config, coreManager *coreauth.Manager, tenantID string) {
 	for _, auth := range coreManager.ListForTenant(tenantID) {
 		if auth == nil || auth.Disabled {
@@ -162,7 +151,7 @@ func syncConfigDerivedAuthModels(cfg *config.Config, auth *coreauth.Auth) {
 		return
 	}
 	switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
-	case "opencode-go", "cline", "ollama-cloud", "commandcode":
+	case "opencode-go", "cline", "ollama-cloud", "commandcode", "meta":
 		syncDynamicConfigAuthModels(reg, cfg, auth)
 	}
 }
@@ -217,6 +206,17 @@ func syncDynamicConfigAuthModels(reg sdkmodelcatalog.Registry, cfg *config.Confi
 			models = buildNamedConfigModels(filterNamedConfigModels(entry.Models, isNotClinePassConfigModelID), staticModels, ownedBy, provider)
 		}
 		excluded = providerModelAccessExcludedModels(entry.ExcludedModels)
+	case "meta":
+		ownedBy = "meta"
+		entry := resolveConfigMetaKey(cfg, auth)
+		if entry == nil {
+			reg.UnregisterClient(auth.ID)
+			return
+		}
+		if len(entry.Models) > 0 {
+			models = buildNamedConfigModels(entry.Models, staticModels, ownedBy, provider)
+		}
+		excluded = providerModelAccessExcludedModels(entry.ExcludedModels)
 	default:
 		reg.UnregisterClient(auth.ID)
 		return
@@ -227,6 +227,27 @@ func syncDynamicConfigAuthModels(reg sdkmodelcatalog.Registry, cfg *config.Confi
 		return
 	}
 	reg.RegisterClient(auth.ID, provider, applyConfigModelPrefixes(models, auth.Prefix, cfg.ForceModelPrefix))
+}
+
+func resolveConfigMetaKey(cfg *config.Config, auth *coreauth.Auth) *config.MetaKey {
+	if cfg == nil || auth == nil || auth.Attributes == nil {
+		return nil
+	}
+	attrKey := strings.TrimSpace(auth.Attributes["api_key"])
+	attrBase := strings.TrimSpace(auth.Attributes["base_url"])
+	for i := range cfg.MetaKey {
+		entry := &cfg.MetaKey[i]
+		cfgBase := strings.TrimSpace(entry.BaseURL)
+		if cfgBase == "" {
+			cfgBase = config.DefaultMetaBaseURL
+		}
+		if attrKey != "" && strings.EqualFold(strings.TrimSpace(entry.APIKey), attrKey) {
+			if attrBase == "" || strings.EqualFold(cfgBase, attrBase) {
+				return entry
+			}
+		}
+	}
+	return nil
 }
 
 func providerModelAccessExcludedModels(excluded []string) []string {
@@ -625,10 +646,13 @@ func RegisterExecutorForAuth(coreManager *coreauth.Manager, base *config.Config,
 		register(executor.NewXAIExecutor(cfg))
 	case "devin":
 		register(executor.NewDevinExecutor(cfg))
+	case "meta":
+		register(executor.NewMetaExecutor(cfg))
+	case "copilot":
+		register(executor.NewCopilotExecutor(cfg))
+	case "google-ultra":
+		register(executor.NewGoogleUltraExecutor(cfg))
 	case "minimax":
-		// Chat is delegated to the compatibility path; the dedicated executor
-		// exists so image models have a credential pool that can actually serve
-		// them.
 		register(executor.NewMiniMaxExecutor(strings.ToLower(strings.TrimSpace(auth.Provider)), cfg))
 	default:
 		providerKey := strings.ToLower(strings.TrimSpace(auth.Provider))
@@ -643,10 +667,8 @@ func openAICompatInfoFromAuth(auth *coreauth.Auth) (providerKey string, compatNa
 	if auth == nil {
 		return "", "", false
 	}
-	// These providers retain compat metadata for chat fallback, but their native
-	// Responses/Messages or image routes require the dedicated executor.
-	if strings.EqualFold(strings.TrimSpace(auth.Provider), "ollama-cloud") ||
-		strings.EqualFold(strings.TrimSpace(auth.Provider), "minimax") {
+	switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
+	case "ollama-cloud", "minimax", "meta", "copilot", "google-ultra":
 		return "", "", false
 	}
 	if len(auth.Attributes) > 0 {

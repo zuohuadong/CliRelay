@@ -65,6 +65,11 @@ func registerManagementProviderRoutes(group *gin.RouterGroup, h *managementhandl
 	group.DELETE("/commandcode-api-key", keys.DeleteCommandCodeKey)
 	group.POST("/commandcode-api-key/usage", h.QueryCommandCodeUsage)
 
+	group.GET("/meta-api-key", keys.GetMetaKeys)
+	group.PUT("/meta-api-key", keys.PutMetaKeys)
+	group.PATCH("/meta-api-key", keys.PatchMetaKey)
+	group.DELETE("/meta-api-key", keys.DeleteMetaKey)
+
 	group.GET("/codex-api-key", keys.GetCodexKeys)
 	group.PUT("/codex-api-key", keys.PutCodexKeys)
 	group.PATCH("/codex-api-key", keys.PatchCodexKey)

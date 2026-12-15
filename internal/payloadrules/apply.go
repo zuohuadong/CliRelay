@@ -48,7 +48,7 @@ func Apply(rules config.PayloadConfig, req Request) []byte {
 
 func hasRules(rules config.PayloadConfig) bool {
 	return len(rules.Default) > 0 || len(rules.DefaultRaw) > 0 || len(rules.Override) > 0 ||
-		len(rules.OverrideRaw) > 0 || len(rules.Filter) > 0
+		len(rules.OverrideRaw) > 0 || len(rules.Replace) > 0 || len(rules.Filter) > 0
 }
 
 // run applies the rules in their fixed order: defaults (first write wins per
@@ -132,6 +132,14 @@ func run(rules config.PayloadConfig, req Request, trace *tracer) []byte {
 	}
 	for i := range rules.OverrideRaw {
 		applyOverride(SectionOverrideRaw, i, &rules.OverrideRaw[i], true)
+	}
+
+	for i := range rules.Replace {
+		rule := &rules.Replace[i]
+		if !trace.rule(SectionReplace, i, rule.Models, req.Protocol, candidates) {
+			continue
+		}
+		out = applyReplaceRule(out, req.Root, rule, trace)
 	}
 
 	for i := range rules.Filter {

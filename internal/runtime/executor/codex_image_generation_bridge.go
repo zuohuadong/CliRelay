@@ -109,6 +109,9 @@ func codexBridgeImageModel(auth *cliproxyauth.Auth) string {
 // edits is an optional tally of what the bridge changed (see codexBodyEdits).
 func maybeEnsureCodexImageGenerationTool(body []byte, auth *cliproxyauth.Auth, baseModel string, headers http.Header, edits ...*codexBodyEdits) []byte {
 	body = repairCodexImageCarrierModel(body, baseModel)
+	if isCodexImageGenerationDisabled(auth) {
+		return stripHostedImageGenerationTools(body)
+	}
 	if requestHasLocalImageGenTool(body) {
 		return stripHostedImageGenerationTools(body)
 	}
@@ -127,6 +130,38 @@ func maybeEnsureCodexImageGenerationTool(body []byte, auth *cliproxyauth.Auth, b
 		}
 	}
 	return omitCodexReasoningEffortForImageCall(body, intent, edits...)
+}
+
+// isCodexImageGenerationDisabled reports whether image generation is explicitly
+// disabled for a specific Codex credential via metadata or attributes.
+func isCodexImageGenerationDisabled(auth *cliproxyauth.Auth) bool {
+	if auth == nil {
+		return false
+	}
+	for _, key := range []string{"disable_image_generation", "disable-image-generation"} {
+		if auth.Attributes != nil {
+			switch strings.ToLower(strings.TrimSpace(auth.Attributes[key])) {
+			case "true", "1", "yes", "on":
+				return true
+			case "false", "0", "no", "off":
+				return false
+			}
+		}
+		if auth.Metadata != nil {
+			switch v := auth.Metadata[key].(type) {
+			case bool:
+				return v
+			case string:
+				switch strings.ToLower(strings.TrimSpace(v)) {
+				case "true", "1", "yes", "on":
+					return true
+				case "false", "0", "no", "off":
+					return false
+				}
+			}
+		}
+	}
+	return false
 }
 
 // codexRequestSetsReasoningEffort reports whether the request names a reasoning effort.

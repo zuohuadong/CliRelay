@@ -259,6 +259,12 @@ func NormalizeProvider(provider string) (string, error) {
 		return "xai", nil
 	case "devin", "cognition", "devin-cli":
 		return "devin", nil
+	case "meta", "meta-ai", "muse", "muse-code":
+		return "meta", nil
+	case "copilot", "github-copilot":
+		return "copilot", nil
+	case "google-ultra", "google-ai-ultra", "googleultra":
+		return "google-ultra", nil
 	default:
 		return "", ErrUnsupportedFlow
 	}

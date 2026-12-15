@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 448; got != want {
+	if got, want := len(routes), 497; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -127,6 +127,8 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		"POST /v0/management/auth-files/reset-credit",
 		"GET /v0/management/observability/metrics",
 		"PUT /v0/management/observability/metrics",
+		"GET /v0/management/codex-live-media-relay",
+		"PUT /v0/management/codex-live-media-relay",
 		"POST /v0/management/observability/metrics/token",
 		"POST /v0/management/oauth-callback",
 		"GET /v0/management/public/ping",
@@ -151,7 +153,7 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 
 	var missing []string
 	for _, route := range engine.Routes() {
-		if !strings.HasPrefix(route.Path, "/v0/management") {
+		if !strings.HasPrefix(route.Path, "/v0/management") && !strings.HasPrefix(route.Path, "/v8/management") {
 			continue
 		}
 		// Public endpoints use separate middleware and do not go through
@@ -217,6 +219,8 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		// /metrics exposes every tenant's traffic: platform operators only.
 		{http.MethodGet, "/v0/management/observability/metrics", "system.config.read"},
 		{http.MethodPut, "/v0/management/observability/metrics", "system.config.write"},
+		{http.MethodGet, "/v0/management/codex-live-media-relay", "system.config.read"},
+		{http.MethodPut, "/v0/management/codex-live-media-relay", "system.config.write"},
 		{http.MethodPost, "/v0/management/observability/metrics/token", "system.config.write"},
 		// Loop protection: the tenant's switches are a tenant setting, a key's
 		// override belongs to the key editor. An id that looks like another route
@@ -554,6 +558,16 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/oauth-model-alias",
 		"GET /v0/management/observability/metrics",
 		"PUT /v0/management/observability/metrics",
+		"GET /v0/management/codex-live-media-relay",
+		"PUT /v0/management/codex-live-media-relay",
+		"DELETE /v0/management/oauth/session",
+		"DELETE /v0/management/routing/session-affinity",
+		"GET /v0/management/copilot-auth-url",
+		"GET /v0/management/google-ultra-auth-url",
+		"GET /v0/management/meta-auth-url",
+		"GET /v0/management/oauth/siwc/status",
+		"POST /v0/management/auth-files/verify",
+		"POST /v0/management/oauth/siwc/bind",
 		"POST /v0/management/observability/metrics/token",
 		"GET /v0/management/ollama-cloud-api-key",
 		"GET /v0/management/opencode-go-api-key",
@@ -757,6 +771,45 @@ func expectedManagementRoutes() []string {
 		"PUT /v0/management/usage-statistics-enabled",
 		"PUT /v0/management/vertex-api-key",
 		"PUT /v0/management/ws-auth",
+		"GET /v0/management/server-id",
+		"GET /v0/management/claude-upstream-request-compression",
+		"PUT /v0/management/claude-upstream-request-compression",
+		"PATCH /v0/management/claude-upstream-request-compression",
+		"GET /v0/management/meta-api-key",
+		"PUT /v0/management/meta-api-key",
+		"PATCH /v0/management/meta-api-key",
+		"DELETE /v0/management/meta-api-key",
+		"GET /v8/management/server/server-id",
+		"GET /v8/management/server/latest-version",
+		"GET /v8/management/config",
+		"GET /v8/management/config.yaml",
+		"PUT /v8/management/config.yaml",
+		"POST /v8/management/requests/api-call",
+		"POST /v8/management/routing/cooldown/reset",
+		"DELETE /v8/management/routing/session-affinity",
+		"GET /v8/management/routing/model-definitions/:channel",
+		"GET /v8/management/observability/logs",
+		"DELETE /v8/management/observability/logs",
+		"GET /v8/management/observability/logs/errors",
+		"GET /v8/management/observability/logs/errors/:name",
+		"GET /v8/management/observability/logs/requests/:id",
+		"GET /v8/management/credentials",
+		"POST /v8/management/credentials",
+		"DELETE /v8/management/credentials",
+		"GET /v8/management/credentials/models",
+		"GET /v8/management/credentials/download",
+		"PATCH /v8/management/credentials/status",
+		"PATCH /v8/management/credentials/fields",
+		"POST /v8/management/credentials/refresh",
+		"POST /v8/management/credentials/verify",
+		"POST /v8/management/oauth/import",
+		"GET /v8/management/oauth/auth-url",
+		"POST /v8/management/oauth/auth-url",
+		"POST /v8/management/oauth/siwc/bind",
+		"GET /v8/management/oauth/siwc/status",
+		"GET /v8/management/oauth/status",
+		"DELETE /v8/management/oauth/session",
+		"POST /v8/management/oauth/callback",
 	}
 	slices.Sort(routes)
 	return routes

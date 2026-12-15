@@ -33,7 +33,7 @@ func corsMiddleware(cfgProvider func() *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c != nil && c.Request != nil && c.Request.URL != nil {
 			path := c.Request.URL.Path
-			if strings.HasPrefix(path, "/v0/management") || strings.HasPrefix(path, "/manage") {
+			if strings.HasPrefix(path, "/v0/management") || strings.HasPrefix(path, "/v8/management") || strings.HasPrefix(path, "/manage") {
 				c.Next()
 				return
 			}
@@ -70,7 +70,7 @@ func corsMiddleware(cfgProvider func() *config.Config) gin.HandlerFunc {
 		c.Header("Access-Control-Allow-Origin", allowedOrigin)
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		c.Header("Access-Control-Allow-Headers", corsAllowHeaders)
-		c.Header("Access-Control-Expose-Headers", "X-CPA-VERSION, X-CPA-COMMIT, X-CPA-BUILD-DATE")
+		c.Header("Access-Control-Expose-Headers", "X-CPA-VERSION, X-CPA-COMMIT, X-CPA-BUILD-DATE, X-CPA-SERVER-ID, ETag")
 
 		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)

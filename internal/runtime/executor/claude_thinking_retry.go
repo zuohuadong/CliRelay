@@ -1,8 +1,6 @@
 package executor
 
 import (
-	"bytes"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -53,15 +51,11 @@ func (e *ClaudeExecutor) postClaudeMessages(execCtx *ExecutionContext, tmpl *htt
 	body = limitClaudeCacheControls(body)
 	upstreamBody := toUpstream(body)
 	httpReq := tmpl.Clone(execCtx.Context)
-	httpReq.Body = io.NopCloser(bytes.NewReader(upstreamBody))
-	httpReq.ContentLength = int64(len(upstreamBody))
-	httpReq.GetBody = func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(upstreamBody)), nil
-	}
 	recorder := execCtx.Recorder()
 	recorder.RecordRequest(httpReq.URL.String(), httpReq.Method, httpReq.Header.Clone(), upstreamBody)
 
-	httpResp, err := execCtx.HTTPClient(0).Do(httpReq)
+	compress := isClaudeUpstreamCompressionEnabled(e.cfg, execCtx.Auth, httpReq.URL)
+	httpResp, preReadErrBody, err := doClaudeUpstreamRequest(execCtx.HTTPClient(0), httpReq, upstreamBody, compress, e.Identifier())
 	if err != nil {
 		recorder.RecordResponseError(err)
 		return claudeMessagesResult{body: body}, err
@@ -69,7 +63,11 @@ func (e *ClaudeExecutor) postClaudeMessages(execCtx *ExecutionContext, tmpl *htt
 	recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
 	result := claudeMessagesResult{resp: httpResp, body: body}
 	if result.failed() {
-		result.errBody = readDecodedUpstreamErrorBody(e.Identifier(), httpResp.Header, httpResp.Body)
+		if preReadErrBody != nil {
+			result.errBody = preReadErrBody
+		} else {
+			result.errBody = readDecodedUpstreamErrorBody(e.Identifier(), httpResp.Header, httpResp.Body)
+		}
 		recorder.AppendResponseChunk(result.errBody)
 		if errClose := httpResp.Body.Close(); errClose != nil {
 			log.Errorf("response body close error: %v", errClose)

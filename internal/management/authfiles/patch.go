@@ -40,6 +40,12 @@ type FieldPatch struct {
 	CodexConvergenceMode *string `json:"codex_convergence_mode"`
 	// CodexServiceTier controls service_tier: "pass", "priority", "ultrafast", "flex", "drop", or empty/default for standard mode.
 	CodexServiceTier *string `json:"codex_service_tier"`
+	// UseSIWC toggles routing non-Codex-CLI requests through the bound nested SIWC partition.
+	UseSIWC *bool `json:"use_siwc"`
+	// DisableImageGeneration disables image generation on this Codex credential.
+	DisableImageGeneration *bool `json:"disable_image_generation"`
+	// CodexHTTPToWS opts this Codex credential into HTTP-to-WebSocket transport conversion.
+	CodexHTTPToWS *bool `json:"codex_http_to_ws"`
 	// DisableCooling overrides the global disable-cooling switch for this
 	// account: true or false sets the override, null removes it so the account
 	// follows the global switch again.
@@ -378,6 +384,11 @@ func ApplyFieldPatch(auth *coreauth.Auth, patch FieldPatch, opts FieldPatchOptio
 	}
 	if patch.DisableCooling.Set {
 		applyDisableCoolingPatch(auth, patch.DisableCooling.Value)
+		changed = true
+	}
+	if codexChanged, errCodexPatch := applyCodexV8FieldPatches(auth, patch); errCodexPatch != nil {
+		return result, errCodexPatch
+	} else if codexChanged {
 		changed = true
 	}
 

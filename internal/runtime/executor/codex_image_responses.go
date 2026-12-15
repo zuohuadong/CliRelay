@@ -350,6 +350,7 @@ func codexResponsesRetryAfterHint(payload []byte) time.Duration {
 	for _, path := range []string{
 		"error.headers.retry-after", "error.headers.retry_after",
 		"headers.retry-after", "headers.retry_after",
+		"response.error.resets_in_seconds", "error.resets_in_seconds", "resets_in_seconds",
 	} {
 		raw := gjson.GetBytes(payload, path)
 		if !raw.Exists() {
@@ -357,6 +358,25 @@ func codexResponsesRetryAfterHint(payload []byte) time.Duration {
 		}
 		if value := raw.Float(); value > 0 {
 			return time.Duration(value * float64(time.Second))
+		}
+	}
+	for _, path := range []string{
+		"response.error.resets_at", "error.resets_at", "resets_at",
+	} {
+		raw := gjson.GetBytes(payload, path)
+		if !raw.Exists() {
+			continue
+		}
+		if unixSec := raw.Int(); unixSec > 0 {
+			if wait := time.Until(time.Unix(unixSec, 0)); wait > 0 {
+				return wait
+			}
+		} else if str := strings.TrimSpace(raw.String()); str != "" {
+			if ts, errParse := time.Parse(time.RFC3339, str); errParse == nil {
+				if wait := time.Until(ts); wait > 0 {
+					return wait
+				}
+			}
 		}
 	}
 	return 0
@@ -374,7 +394,11 @@ func codexResponsesFailedField(payload []byte, paths ...string) string {
 func codexResponsesFailedHTTPStatus(code string, errType string) int {
 	lower := strings.ToLower(code + " " + errType)
 	switch {
-	case strings.Contains(lower, "rate_limit") || strings.Contains(lower, "quota"):
+	case strings.Contains(lower, "rate_limit") ||
+		strings.Contains(lower, "quota") ||
+		strings.Contains(lower, "usage_limit") ||
+		strings.Contains(lower, "subscription_sharing_usage_limit_exceeded") ||
+		strings.Contains(lower, "credit_balance_exhausted"):
 		return http.StatusTooManyRequests
 	case strings.Contains(lower, "invalid_request"):
 		return http.StatusBadRequest

@@ -23,21 +23,22 @@ import (
 // trusted-proxies, timezone and auto-update (it drives the updater sidecar of
 // the node that serves the request). Those stay in each node's config.yaml.
 const (
-	RuntimeSettingDebug              = "debug"
-	RuntimeSettingRequestRetry       = "request-retry"
-	RuntimeSettingMaxRetryInterval   = "max-retry-interval"
-	RuntimeSettingDisableCooling     = "disable-cooling"
-	RuntimeSettingQuotaExceeded      = "quota-exceeded"
-	RuntimeSettingForceModelPrefix   = "force-model-prefix"
-	RuntimeSettingWebsocketAuth      = "ws-auth"
-	RuntimeSettingAmpCode            = "ampcode"
-	RuntimeSettingRequestLog         = "request-log"
-	RuntimeSettingUsageStatistics    = "usage-statistics-enabled"
-	RuntimeSettingLoggingToFile      = "logging-to-file"
-	RuntimeSettingLogsMaxTotalSizeMB = "logs-max-total-size-mb"
-	RuntimeSettingErrorLogsMaxFiles  = "error-logs-max-files"
-	RuntimeSettingRequestLogStorage  = "request-log-storage"
-	RuntimeSettingProxyURL           = "proxy-url"
+	RuntimeSettingDebug                            = "debug"
+	RuntimeSettingRequestRetry                     = "request-retry"
+	RuntimeSettingMaxRetryInterval                 = "max-retry-interval"
+	RuntimeSettingDisableCooling                   = "disable-cooling"
+	RuntimeSettingQuotaExceeded                    = "quota-exceeded"
+	RuntimeSettingForceModelPrefix                 = "force-model-prefix"
+	RuntimeSettingWebsocketAuth                    = "ws-auth"
+	RuntimeSettingAmpCode                          = "ampcode"
+	RuntimeSettingRequestLog                       = "request-log"
+	RuntimeSettingUsageStatistics                  = "usage-statistics-enabled"
+	RuntimeSettingLoggingToFile                    = "logging-to-file"
+	RuntimeSettingLogsMaxTotalSizeMB               = "logs-max-total-size-mb"
+	RuntimeSettingErrorLogsMaxFiles                = "error-logs-max-files"
+	RuntimeSettingRequestLogStorage                = "request-log-storage"
+	RuntimeSettingProxyURL                         = "proxy-url"
+	RuntimeSettingClaudeUpstreamRequestCompression = "claude-upstream-request-compression"
 )
 
 // Specs lists every runtime setting a config.Config is built from.
@@ -83,6 +84,7 @@ func generalSpecs() []Spec {
 			requestLogStorageMeaningful),
 		valueSpec(RuntimeSettingProxyURL, func(c *config.Config) *string { return &c.ProxyURL },
 			func(v string) bool { return strings.TrimSpace(v) != "" }),
+		valueSpec(RuntimeSettingClaudeUpstreamRequestCompression, func(c *config.Config) *bool { return &c.ClaudeUpstreamRequestCompression }, isTrue),
 	}
 }
 
@@ -153,9 +155,10 @@ func ReloadScopeForKey(key string) ReloadScope {
 		return ReloadWithModels
 	case RuntimeSettingGeminiKeys, RuntimeSettingCodexKeys, RuntimeSettingClaudeKeys, RuntimeSettingBedrockKeys,
 		RuntimeSettingOpenCodeGoKeys, RuntimeSettingClineKeys, RuntimeSettingOllamaCloudKeys, RuntimeSettingCommandCodeKeys,
-		RuntimeSettingOpenAICompatibility, RuntimeSettingVertexCompatKeys,
+		RuntimeSettingMetaKeys, RuntimeSettingOpenAICompatibility, RuntimeSettingVertexCompatKeys,
 		RuntimeSettingClaudeHeaderDefaults, RuntimeSettingKimiHeaderDefaults, RuntimeSettingIdentityFingerprint,
-		RuntimeSettingCodexOAuthAdmission, RuntimeSettingPayload, RuntimeSettingProxyURL:
+		RuntimeSettingCodexOAuthAdmission, RuntimeSettingPayload, RuntimeSettingProxyURL,
+		RuntimeSettingClaudeUpstreamRequestCompression:
 		return ReloadRuntime
 	default:
 		return ReloadLight
@@ -168,7 +171,7 @@ func IsProviderListKey(key string) bool {
 	switch key {
 	case RuntimeSettingGeminiKeys, RuntimeSettingCodexKeys, RuntimeSettingClaudeKeys, RuntimeSettingBedrockKeys,
 		RuntimeSettingOpenCodeGoKeys, RuntimeSettingClineKeys, RuntimeSettingOllamaCloudKeys, RuntimeSettingCommandCodeKeys,
-		RuntimeSettingOpenAICompatibility, RuntimeSettingVertexCompatKeys:
+		RuntimeSettingMetaKeys, RuntimeSettingOpenAICompatibility, RuntimeSettingVertexCompatKeys:
 		return true
 	}
 	return false

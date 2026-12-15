@@ -37,10 +37,10 @@ const (
 	refreshEvery = 30 * time.Minute
 	// emergencyFloor is presented until the release feed answers. ChatGPT
 	// rejected gpt-6.1-sol for 0.149.1 and for the manifest's own
-	// minimal_client_version of 0.153.0; 0.172.0 was the stable CLI on
-	// 2026-12-01 (rust-v0.172.0 on GitHub, 0.172.0 on npm). The feed replaces
+	// minimal_client_version of 0.153.0; 0.177.3 was the stable CLI on
+	// 2026-12-12 (rust-v0.177.3 on GitHub, 0.177.3 on npm). The feed replaces
 	// this as soon as it answers with a version that is not older.
-	emergencyFloor = "0.172.0"
+	emergencyFloor = "0.177.3"
 )
 
 // releaseFetcher returns the tag name of the newest stable Codex CLI release.

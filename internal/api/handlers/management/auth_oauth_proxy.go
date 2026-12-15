@@ -24,17 +24,36 @@ const (
 
 // oauthReauthFileFromRequest reads an optional existing auth-file name supplied
 // when re-authorising a specific account, allowing the OAuth token exchange
-// itself to inherit that account's bound proxy when proxy_id was left blank.
+// itself to inherit that account's bound proxy and reject accidental cross-account overwrites.
 func oauthReauthFileFromRequest(c *gin.Context) string {
 	if c == nil {
 		return ""
 	}
-	for _, key := range []string{"reauth_file", "auth_file"} {
+	for _, key := range []string{"reauth_file", "auth_file", "target_auth_id", "name"} {
 		if raw := strings.TrimSpace(c.Query(key)); raw != "" {
 			return raw
 		}
 	}
 	return ""
+}
+
+// validateTargetedReauthIdentity rejects an OAuth login when a specific existing
+// credential was targeted for recovery but the operator authenticated a different physical account.
+func validateTargetedReauthIdentity(target, incoming *coreauth.Auth) error {
+	if target == nil || incoming == nil {
+		return nil
+	}
+	targetAccountID := strings.TrimSpace(managementauthfiles.MetadataString(target.Metadata, "account_id", "accountId"))
+	incomingAccountID := strings.TrimSpace(managementauthfiles.MetadataString(incoming.Metadata, "account_id", "accountId"))
+	if targetAccountID != "" && incomingAccountID != "" && !strings.EqualFold(targetAccountID, incomingAccountID) {
+		return fmt.Errorf("定向重登账号不匹配：当前登录账号（%s）与目标凭据绑定的原账号（%s）不一致，已阻止覆盖原凭据", incomingAccountID, targetAccountID)
+	}
+	targetEmail := strings.ToLower(strings.TrimSpace(managementauthfiles.Email(target)))
+	incomingEmail := strings.ToLower(strings.TrimSpace(managementauthfiles.Email(incoming)))
+	if targetEmail != "" && incomingEmail != "" && targetEmail != incomingEmail {
+		return fmt.Errorf("定向重登邮箱不匹配：当前登录邮箱（%s）与目标凭据原邮箱（%s）不一致，已阻止覆盖原凭据", incomingEmail, targetEmail)
+	}
+	return nil
 }
 
 func (h *Handler) tenantRuntimeConfig(tenantID string) *config.Config {

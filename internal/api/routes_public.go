@@ -107,6 +107,8 @@ func (s *Server) setupRoutes() {
 	s.useInferenceMiddleware(groupedV1Beta, s.requestStages(groupRoutingMiddleware(s.resolveRoute)))
 	registerV1BetaRoutes(groupedV1Beta)
 
+	s.registerRealtimeAndLiveRoutes()
+
 	// Built from the same stage list as /v1 above; see routing_simulation.go.
 	s.routingSimulation = s.newRoutingSimulation()
 

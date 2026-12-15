@@ -26,6 +26,7 @@ const (
 	RuntimeSettingClineKeys            = runtimeconfig.RuntimeSettingClineKeys
 	RuntimeSettingOllamaCloudKeys      = runtimeconfig.RuntimeSettingOllamaCloudKeys
 	RuntimeSettingCommandCodeKeys      = runtimeconfig.RuntimeSettingCommandCodeKeys
+	RuntimeSettingMetaKeys             = runtimeconfig.RuntimeSettingMetaKeys
 	RuntimeSettingOpenAICompatibility  = runtimeconfig.RuntimeSettingOpenAICompatibility
 	RuntimeSettingVertexCompatKeys     = runtimeconfig.RuntimeSettingVertexCompatKeys
 	RuntimeSettingClaudeHeaderDefaults = runtimeconfig.RuntimeSettingClaudeHeaderDefaults
@@ -162,6 +163,7 @@ func buildTenantRuntimeConfig(base *config.Config, tenantID string, includeShare
 	tenantCfg.ClineKey = nil
 	tenantCfg.OllamaCloudKey = nil
 	tenantCfg.CommandCodeKey = nil
+	tenantCfg.MetaKey = nil
 	tenantCfg.OpenAICompatibility = nil
 	tenantCfg.VertexCompatAPIKey = nil
 	tenantCfg.ClaudeHeaderDefaults = config.ClaudeHeaderDefaults{}

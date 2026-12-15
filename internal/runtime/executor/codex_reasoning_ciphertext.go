@@ -294,6 +294,7 @@ func mergeCodexClientInclude(body, clientPayload []byte, source sdktranslator.Fo
 func prepareCodexResponsesBody(body, clientPayload []byte, source sdktranslator.Format, chatGPTBackend bool, edits ...*codexBodyEdits) []byte {
 	body = mergeCodexClientInclude(body, clientPayload, source)
 	if chatGPTBackend {
+		body = normalizeCodexInputAudio(body)
 		body = normalizeCodexReasoningContent(body, edits...)
 		var dropped int
 		body, dropped = dropCodexReasoningItems(body, isForeignCodexCiphertext)

@@ -24,6 +24,31 @@ const (
 // behaviour this model replaces.
 const DefaultStickyMaxRequests = 200
 
+const (
+	StickyRebindOnAny   = "any"
+	StickyRebindOnQuota = "quota"
+	StickyRebindOnNever = "never"
+)
+
+// NormalizeStickyRebindOn canonicalizes sticky failure rebind policies.
+func NormalizeStickyRebindOn(value string) string {
+	switch strings.TrimSpace(strings.ToLower(value)) {
+	case StickyRebindOnQuota, "quota-only", "quota_only":
+		return StickyRebindOnQuota
+	case StickyRebindOnNever, "off", "none", "false":
+		return StickyRebindOnNever
+	default:
+		return StickyRebindOnAny
+	}
+}
+
+func normalizeOptionalStickyRebindOn(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ""
+	}
+	return NormalizeStickyRebindOn(value)
+}
+
 // GroupStickyConfig configures session stickiness as an independent switch.
 type GroupStickyConfig struct {
 	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
@@ -36,6 +61,15 @@ type GroupStickyConfig struct {
 	// ratio (0..1 of its quota window) reaches this value, before the account is
 	// actually exhausted. Zero disables the early release.
 	ReleaseAtLoad float64 `yaml:"release-at-load,omitempty" json:"release-at-load,omitempty"`
+
+	// RebindOn controls when a sticky binding is released on failure:
+	// "any" (default), "quota" (only quota/auth/permission failures), or "never".
+	// Empty inherits from RoutingConfig.SessionAffinityRebindOn.
+	RebindOn string `yaml:"rebind-on,omitempty" json:"rebind-on,omitempty"`
+
+	// RebindOnModels lists models that always use the "never" rebind policy
+	// regardless of RebindOn, matching case-insensitively without thinking suffixes.
+	RebindOnModels []string `yaml:"rebind-on-models,omitempty" json:"rebind-on-models,omitempty"`
 }
 
 // GroupScheduling describes how one channel group distributes requests.
@@ -185,6 +219,8 @@ func sanitizeScheduling(group *RoutingChannelGroup) {
 		if scheduling.Sticky.ReleaseAtLoad > 1 {
 			scheduling.Sticky.ReleaseAtLoad = 1
 		}
+		scheduling.Sticky.RebindOn = normalizeOptionalStickyRebindOn(scheduling.Sticky.RebindOn)
+		scheduling.Sticky.RebindOnModels = normalizeStringList(scheduling.Sticky.RebindOnModels, nil)
 	}
 
 	group.Scheduling = scheduling

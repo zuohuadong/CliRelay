@@ -769,3 +769,17 @@ video-upload-dir: "data/video-uploads"
 #       params: # JSON paths (gjson/sjson syntax) to remove from the payload
 #         - "generationConfig.thinkingConfig.thinkingBudget"
 #         - "generationConfig.responseJsonSchema"
+
+# Optional Pion WebRTC media relay for Codex Live (/v1/live) & OpenAI Realtime (/v1/realtime/calls).
+# Keep disabled behind Cloudflare orange-cloud proxies; enable on direct-IP / grey-cloud edge nodes.
+# codex:
+#   live-media-relay:
+#     enabled: false
+#     max-sessions: 32
+#     public-ip: ""
+#     udp-port-min: 40000
+#     udp-port-max: 40127
+#     disable-private-remote-ips: true
+#     ice-servers:
+#       - urls:
+#           - "stun:stun.cloudflare.com:3478"

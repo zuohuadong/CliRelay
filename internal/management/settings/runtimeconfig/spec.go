@@ -17,6 +17,7 @@ const (
 	RuntimeSettingClineKeys            = "cline-api-key"
 	RuntimeSettingOllamaCloudKeys      = "ollama-cloud-api-key"
 	RuntimeSettingCommandCodeKeys      = "commandcode-api-key"
+	RuntimeSettingMetaKeys             = "meta-api-key"
 	RuntimeSettingOpenAICompatibility  = "openai-compatibility"
 	RuntimeSettingVertexCompatKeys     = "vertex-api-key"
 	RuntimeSettingClaudeHeaderDefaults = "claude-header-defaults"
@@ -212,6 +213,28 @@ func providerAndRuntimeSpecs() []Spec {
 				holder := &config.Config{CommandCodeKey: value}
 				holder.SanitizeCommandCodeKeys()
 				cfg.CommandCodeKey = holder.CommandCodeKey
+				return true
+			},
+		},
+		{
+			Key: RuntimeSettingMetaKeys,
+			Meaningful: func(cfg *config.Config) bool {
+				return len(cfg.MetaKey) > 0
+			},
+			Value: func(cfg *config.Config) any {
+				holder := &config.Config{MetaKey: append([]config.MetaKey(nil), cfg.MetaKey...)}
+				holder.SanitizeMetaKeys()
+				return holder.MetaKey
+			},
+			Apply: func(cfg *config.Config, raw json.RawMessage) bool {
+				var value []config.MetaKey
+				if err := json.Unmarshal(raw, &value); err != nil {
+					log.Warnf("runtimeconfig: decode %s: %v", RuntimeSettingMetaKeys, err)
+					return false
+				}
+				holder := &config.Config{MetaKey: value}
+				holder.SanitizeMetaKeys()
+				cfg.MetaKey = holder.MetaKey
 				return true
 			},
 		},
@@ -528,5 +551,6 @@ func payloadConfigMeaningful(payload config.PayloadConfig) bool {
 		len(payload.DefaultRaw) > 0 ||
 		len(payload.Override) > 0 ||
 		len(payload.OverrideRaw) > 0 ||
-		len(payload.Filter) > 0
+		len(payload.Filter) > 0 ||
+		len(payload.Replace) > 0
 }

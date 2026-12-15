@@ -72,7 +72,9 @@ type routingConfigCapabilities struct {
 	// VirtualModels: the routing config stores and serves virtual-models, and
 	// /routing-config/virtual-models edits them. The panel only shows the
 	// editor when this is advertised.
-	VirtualModels bool `json:"virtual-models"`
+	VirtualModels           bool `json:"virtual-models"`
+	SessionAffinityRebindOn bool `json:"session-affinity-rebind-on"`
+	SessionAffinityRelease  bool `json:"session-affinity-release"`
 }
 
 func (h *Handler) GetRoutingConfig(c *gin.Context) {
@@ -98,6 +100,8 @@ func (h *Handler) GetRoutingConfig(c *gin.Context) {
 			ChannelGroupResetAwareDistribution: true,
 			RoutingSimulation:                  h.routingSimulationAvailable(),
 			VirtualModels:                      true,
+			SessionAffinityRebindOn:            true,
+			SessionAffinityRelease:             true,
 		},
 		Version: version,
 	})

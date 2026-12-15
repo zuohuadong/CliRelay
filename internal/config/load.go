@@ -122,6 +122,12 @@ func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
 	cfg.ApplyEnvOverrides()
 	cfg.SanitizeIdentityFingerprint()
 	cfg.SanitizeCodexOAuthAdmission()
+	cfg.SanitizeCodexLiveMediaRelay()
+	if !optional {
+		if err = cfg.Codex.LiveMediaRelay.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	cfg.SanitizeOAuthModelAlias()
 	cfg.OAuthExcludedModels = NormalizeOAuthExcludedModels(cfg.OAuthExcludedModels)
 	cfg.SanitizeAutoUpdate()
@@ -132,6 +138,7 @@ func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
 	cfg.SanitizeClineKeys()
 	cfg.SanitizeOllamaCloudKeys()
 	cfg.SanitizeCommandCodeKeys()
+	cfg.SanitizeMetaKeys()
 	cfg.SanitizeGeminiKeys()
 	cfg.SanitizeProxyWarmup()
 	cfg.SanitizeAccountStatusRefresh()
@@ -273,6 +280,7 @@ func (cfg *Config) ApplyEnvOverrides() {
 		cfg.Postgres.DSN = dsn
 	}
 	cfg.applyClusterEnvOverrides()
+	cfg.applyCodexLiveEnvOverrides()
 	if host := strings.TrimSpace(os.Getenv(EnvHost)); host != "" {
 		cfg.Host = host
 	}

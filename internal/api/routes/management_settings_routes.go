@@ -6,6 +6,7 @@ import (
 )
 
 func registerManagementSettingsRoutes(group *gin.RouterGroup, h *managementhandlers.Handler) {
+	group.GET("/server-id", h.GetServerID)
 	group.GET("/config", h.GetConfig)
 	group.GET("/config.yaml", h.GetConfigYAML)
 	group.PUT("/config.yaml", h.PutConfigYAML)
@@ -51,6 +52,13 @@ func registerManagementSettingsRoutes(group *gin.RouterGroup, h *managementhandl
 	group.GET("/observability/metrics", h.GetObservabilityMetrics)
 	group.PUT("/observability/metrics", h.PutObservabilityMetrics)
 	group.POST("/observability/metrics/token", h.PostObservabilityMetricsToken)
+
+	group.GET("/codex-live-media-relay", h.GetCodexLiveMediaRelay)
+	group.PUT("/codex-live-media-relay", h.PutCodexLiveMediaRelay)
+
+	group.GET("/claude-upstream-request-compression", h.GetClaudeUpstreamRequestCompression)
+	group.PUT("/claude-upstream-request-compression", h.PutClaudeUpstreamRequestCompression)
+	group.PATCH("/claude-upstream-request-compression", h.PutClaudeUpstreamRequestCompression)
 
 	// Loop protection of the tenant, and the override of one of its API keys.
 	group.GET("/loop-guard", h.GetLoopGuard)
@@ -105,4 +113,5 @@ func registerManagementRuntimeTuningRoutes(group *gin.RouterGroup, h *management
 	group.GET("/routing/strategy", h.GetRoutingStrategy)
 	group.PUT("/routing/strategy", h.PutRoutingStrategy)
 	group.PATCH("/routing/strategy", h.PutRoutingStrategy)
+	group.DELETE("/routing/session-affinity", h.DeleteSessionAffinity)
 }

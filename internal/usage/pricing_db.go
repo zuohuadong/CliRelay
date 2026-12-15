@@ -466,6 +466,22 @@ func resolveModelPricingRow(modelID string, lookup func(string) (ModelConfigRow,
 			return row, true
 		}
 	}
+	if !exactExists || exactEnabled {
+		if inPrice, outPrice, ok := registry.BuiltInTokenPricingDefaults(modelID); ok {
+			if !foundAny {
+				return ModelConfigRow{
+					ModelID:              strings.TrimSpace(modelID),
+					Enabled:              true,
+					PricingMode:          "token",
+					InputPricePerMillion: inPrice,
+					OutputPricePerMillion: outPrice,
+				}, true
+			}
+			firstFound.InputPricePerMillion = inPrice
+			firstFound.OutputPricePerMillion = outPrice
+			return firstFound, true
+		}
+	}
 	return firstFound, foundAny
 }
 

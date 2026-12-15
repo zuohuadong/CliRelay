@@ -14,6 +14,8 @@ type Error struct {
 	QuotaWindow string `json:"quota_window,omitempty"`
 	// QuotaWindowMinutes stores the provider quota window duration when known.
 	QuotaWindowMinutes int `json:"quota_window_minutes,omitempty"`
+	// ClientRequestFault marks a non-retryable client request error that must not cool the account.
+	ClientRequestFault bool `json:"client_request_fault,omitempty"`
 }
 
 // Error implements the error interface.

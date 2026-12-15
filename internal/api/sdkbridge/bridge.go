@@ -122,10 +122,8 @@ type ManagementTokenRequester interface {
 	RequestGeminiCLIToken(*gin.Context)
 	RequestCodexToken(*gin.Context)
 	RequestAntigravityToken(*gin.Context)
-	RequestQwenToken(*gin.Context)
 	RequestKimiToken(*gin.Context)
-	RequestIFlowToken(*gin.Context)
-	RequestIFlowCookieToken(*gin.Context)
+	RequestXAIToken(*gin.Context)
 	GetAuthStatus(*gin.Context)
 	PostOAuthCallback(*gin.Context)
 }

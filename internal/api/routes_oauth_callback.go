@@ -17,7 +17,6 @@ func (s *Server) registerOAuthCallbackRoutes() {
 	s.registerPendingOAuthCallbackRoute("/anthropic/callback", "anthropic")
 	s.registerPendingOAuthCallbackRoute("/codex/callback", "codex")
 	s.registerPendingOAuthCallbackRoute("/google/callback", "gemini")
-	s.registerPendingOAuthCallbackRoute("/iflow/callback", "iflow")
 	s.registerPendingOAuthCallbackRoute("/antigravity/callback", "antigravity")
 	s.registerPendingOAuthCallbackRoute("/xai/callback", "xai")
 }

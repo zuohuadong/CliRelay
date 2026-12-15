@@ -128,6 +128,9 @@ type CodexKey struct {
 func (k CodexKey) GetAPIKey() string  { return k.APIKey }
 func (k CodexKey) GetBaseURL() string { return k.BaseURL }
 
+// XAIKey uses the Codex API key structure for native xAI execution.
+type XAIKey = CodexKey
+
 // CodexModel describes a mapping between an alias and the actual upstream model name.
 type CodexModel struct {
 	// Name is the upstream model identifier used when issuing requests.

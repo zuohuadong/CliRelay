@@ -194,7 +194,7 @@ func TestClusterStoreExpiryAndUnknownStates(t *testing.T) {
 		return now
 	})
 
-	storeA.RegisterTenant("state-expiring", "iflow", "")
+	storeA.RegisterTenant("state-expiring", "codex", "")
 	mu.Lock()
 	now = now.Add(2 * time.Minute)
 	mu.Unlock()
@@ -206,13 +206,13 @@ func TestClusterStoreExpiryAndUnknownStates(t *testing.T) {
 	if err != nil || lookup.Outcome != LookupExpired {
 		t.Fatalf("lookup = %+v err=%v", lookup, err)
 	}
-	if err := storeB.DeliverCallback("", "iflow", "state-expiring", "code", ""); !errors.Is(err, ErrNotPending) {
+	if err := storeB.DeliverCallback("", "codex", "state-expiring", "code", ""); !errors.Is(err, ErrNotPending) {
 		t.Fatalf("expired session must refuse callbacks, got %v", err)
 	}
 	if lookup, err := storeB.Lookup("never-registered"); err != nil || lookup.Outcome != LookupMissing {
 		t.Fatalf("unknown lookup = %+v err=%v", lookup, err)
 	}
-	if _, err := storeB.WaitCallback("", "iflow", "state-expiring", time.Second, 0); !errors.Is(err, ErrNotPending) {
+	if _, err := storeB.WaitCallback("", "codex", "state-expiring", time.Second, 0); !errors.Is(err, ErrNotPending) {
 		t.Fatalf("waiting on an expired session must stop, got %v", err)
 	}
 }

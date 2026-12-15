@@ -53,38 +53,46 @@ func TestConvertOpenAIRequestToClaude_LongHistoryAllocationsGrowLinearly(t *test
 	}
 }
 
-// Every system message is folded, in order, into the slot of the first one,
-// while the other messages keep their own order.
-func TestConvertOpenAIRequestToClaude_SystemMessagesShareFirstSlot(t *testing.T) {
+// Leading system/developer messages coalesce into the leading slot, while
+// mid-session system/developer messages stay in place so append-only turns
+// preserve the leading prompt-cache prefix.
+func TestConvertOpenAIRequestToClaude_SystemMessagesPreservePromptCachePrefix(t *testing.T) {
 	input := []byte(`{"model":"claude-opus-5-5","messages":[
+		{"role":"system","content":"lead-sys"},
+		{"role":"developer","content":"lead-dev"},
 		{"role":"user","content":"before"},
-		{"role":"system","content":"first"},
 		{"role":"assistant","content":"between"},
-		{"role":"system","content":[{"type":"text","text":"second"}]},
+		{"role":"system","content":[{"type":"text","text":"mid-sys"}]},
 		{"role":"tool","tool_call_id":"call_1","content":"result"},
-		{"role":"system","content":"third"}
+		{"role":"developer","content":"tail-dev"}
 	]}`)
 
 	msgs := gjson.GetBytes(ConvertOpenAIRequestToClaude("claude-opus-5-5", input, false), "messages").Array()
-	if len(msgs) != 4 {
-		t.Fatalf("got %d messages, want 4", len(msgs))
+	if len(msgs) != 6 {
+		t.Fatalf("got %d messages, want 6", len(msgs))
 	}
-	if got := msgs[0].Get("content.0.text").String(); got != "before" {
-		t.Errorf("messages.0 text = %q, want before", got)
-	}
-	var system []string
-	msgs[1].Get("content").ForEach(func(_, part gjson.Result) bool {
-		system = append(system, part.Get("text").String())
+	var leading []string
+	msgs[0].Get("content").ForEach(func(_, part gjson.Result) bool {
+		leading = append(leading, part.Get("text").String())
 		return true
 	})
-	if got := strings.Join(system, ","); msgs[1].Get("role").String() != "user" || got != "first,second,third" {
-		t.Errorf("messages.1 = %s, want the user slot holding first,second,third", msgs[1].Raw)
+	if got := strings.Join(leading, ","); msgs[0].Get("role").String() != "user" || got != "lead-sys,lead-dev" {
+		t.Errorf("messages.0 = %s, want coalesced leading system+developer slot", msgs[0].Raw)
+	}
+	if got := msgs[1].Get("content.0.text").String(); got != "before" {
+		t.Errorf("messages.1 text = %q, want before", got)
 	}
 	if got := msgs[2].Get("content.0.text").String(); got != "between" {
 		t.Errorf("messages.2 text = %q, want between", got)
 	}
-	if got := msgs[3].Get("content.0.type").String(); got != "tool_result" {
-		t.Errorf("messages.3 type = %q, want tool_result", got)
+	if got := msgs[3].Get("content.0.text").String(); got != "mid-sys" {
+		t.Errorf("messages.3 text = %q, want mid-sys kept in place", got)
+	}
+	if got := msgs[4].Get("content.0.type").String(); got != "tool_result" {
+		t.Errorf("messages.4 type = %q, want tool_result", got)
+	}
+	if got := msgs[5].Get("content.0.text").String(); got != "tail-dev" {
+		t.Errorf("messages.5 text = %q, want tail-dev kept in place", got)
 	}
 }
 

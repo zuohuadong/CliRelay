@@ -5,6 +5,7 @@ import (
 
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v6/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/translator/gemini/common"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -364,6 +365,18 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 		geminiTools := `[{"functionDeclarations":[]}]`
 
 		tools.ForEach(func(_, tool gjson.Result) bool {
+			if tool.Get("type").String() == "custom" {
+				funcDecl := `{"name":"","description":"","parametersJsonSchema":{}}`
+				if name := tool.Get("name"); name.Exists() {
+					funcDecl, _ = sjson.Set(funcDecl, "name", name.String())
+				}
+				if desc := util.ResponsesCustomToolDescription(tool); desc != "" {
+					funcDecl, _ = sjson.Set(funcDecl, "description", desc)
+				}
+				funcDecl, _ = sjson.SetRaw(funcDecl, "parametersJsonSchema", `{"type":"OBJECT","properties":{"input":{"type":"STRING"}},"required":["input"]}`)
+				geminiTools, _ = sjson.SetRaw(geminiTools, "0.functionDeclarations.-1", funcDecl)
+				return true
+			}
 			if tool.Get("type").String() == "function" {
 				funcDecl := `{"name":"","description":"","parametersJsonSchema":{}}`
 

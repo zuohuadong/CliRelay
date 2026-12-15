@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -85,4 +87,70 @@ func (h *BaseAPIHandler) writeErrorResponse(c *gin.Context, msg *StreamErrorMess
 	}
 	c.Status(status)
 	_, _ = c.Writer.Write(body)
+}
+
+// IsDevinContentPolicyText reports whether text describes a Devin
+// permission_denied content-policy rejection that maps to unauthorized_client.
+func IsDevinContentPolicyText(text string) bool {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	return lower != "" &&
+		strings.Contains(lower, "devin upstream error (permission_denied):") &&
+		strings.Contains(lower, "blocked by our content policy")
+}
+
+// BuildErrorResponseBody builds an OpenAI-compatible JSON error response body.
+// If errText is already valid JSON, it is returned as-is to preserve upstream error payloads.
+func BuildErrorResponseBody(status int, errText string) []byte {
+	if status <= 0 {
+		status = http.StatusInternalServerError
+	}
+	if strings.TrimSpace(errText) == "" {
+		errText = http.StatusText(status)
+	}
+
+	trimmed := strings.TrimSpace(errText)
+	if trimmed != "" && json.Valid([]byte(trimmed)) {
+		return []byte(trimmed)
+	}
+
+	errType := "invalid_request_error"
+	var code string
+	switch status {
+	case http.StatusUnauthorized:
+		errType = "authentication_error"
+		code = "invalid_api_key"
+	case http.StatusForbidden:
+		errType = "permission_error"
+		if IsDevinContentPolicyText(errText) {
+			code = "unauthorized_client"
+		} else {
+			code = "insufficient_quota"
+		}
+	case http.StatusTooManyRequests:
+		errType = "rate_limit_error"
+		code = "rate_limit_exceeded"
+	case http.StatusNotFound:
+		errType = "invalid_request_error"
+		code = "model_not_found"
+	case http.StatusRequestTimeout:
+		errType = "request_timeout"
+		code = "request_timeout"
+	default:
+		if status >= http.StatusInternalServerError {
+			errType = "server_error"
+			code = "internal_server_error"
+		}
+	}
+
+	payload, err := json.Marshal(ErrorResponse{
+		Error: ErrorDetail{
+			Message: errText,
+			Type:    errType,
+			Code:    code,
+		},
+	})
+	if err != nil {
+		return []byte(fmt.Sprintf(`{"error":{"message":%q,"type":"server_error","code":"internal_server_error"}}`, errText))
+	}
+	return payload
 }

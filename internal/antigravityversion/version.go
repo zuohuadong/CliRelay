@@ -28,7 +28,7 @@ const (
 	// FallbackVersion is used until the manifest has been read (or when it
 	// cannot be reached). Cloud Code rejects newer models for clients below
 	// 2.23.0, so this floor must stay at or above that version.
-	FallbackVersion = "2.35.2"
+	FallbackVersion = "2.40.0"
 
 	// HubClientKind is the client token the Hub puts in front of its platform
 	// metadata.
@@ -57,6 +57,11 @@ var changelists = map[string]string{
 	"2.35.0": "1028447422",
 	"2.35.1": "1029194470",
 	"2.35.2": "1029311855",
+	"2.36.0": "1031268331",
+	"2.37.0": "1033035865",
+	"2.38.0": "1035709027",
+	"2.39.0": "1038497264",
+	"2.40.0": "1042482837",
 }
 
 var releaseVersionRe = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){1,3}$`)

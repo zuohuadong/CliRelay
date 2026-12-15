@@ -23,15 +23,16 @@ func seedModelChannels() []string {
 		"gemini-cli",
 		"aistudio",
 		"codex",
-		"qwen",
-		"iflow",
 		"kimi",
 		"cline",
 		"opencode-go",
 		"antigravity",
 		"devin",
 		"xai",
+		"zhipu",
+		"deepseek",
 		"minimax",
+		"typesafe",
 	}
 }
 

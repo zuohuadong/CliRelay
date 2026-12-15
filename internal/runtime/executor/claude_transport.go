@@ -189,6 +189,11 @@ func applyClaudeHeaders(r *http.Request, auth *cliproxyauth.Auth, apiKey string,
 	}
 	r.Header.Set("Content-Type", "application/json")
 
+	var ginHeaders http.Header
+	if ginCtx, ok := r.Context().Value(util.ContextKeyGin).(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
+		ginHeaders = ginCtx.Request.Header
+	}
+
 	var attrs map[string]string
 	if auth != nil {
 		attrs = auth.Attributes
@@ -196,6 +201,7 @@ func applyClaudeHeaders(r *http.Request, auth *cliproxyauth.Auth, apiKey string,
 	if claudeFPEnabled {
 		util.ApplyCustomHeadersFromAttrs(r, attrs)
 		applyClaudeIdentityFingerprintHeaders(r.Header, claudeFP, stream, extraBetas, claudeFPSessionID)
+		applyClaudeNativeClientHeaders(r, ginHeaders, isAnthropicBase)
 		// A pinned fingerprint is left alone even when its version sits below the
 		// gate: UA, Stainless versions and betas are pinned as one identity, and
 		// upgrading the UA alone would emit a combination no real client sends.
@@ -203,11 +209,6 @@ func applyClaudeHeaders(r *http.Request, auth *cliproxyauth.Auth, apiKey string,
 		r.Header.Set("Connection", "keep-alive")
 		r.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 		return
-	}
-
-	var ginHeaders http.Header
-	if ginCtx, ok := r.Context().Value(util.ContextKeyGin).(*gin.Context); ok && ginCtx != nil && ginCtx.Request != nil {
-		ginHeaders = ginCtx.Request.Header
 	}
 
 	baseBetas := config.DefaultClaudeFingerprintAnthropicBeta
@@ -258,6 +259,7 @@ func applyClaudeHeaders(r *http.Request, auth *cliproxyauth.Auth, apiKey string,
 		canonicalUA = ua
 	}
 	r.Header.Set("User-Agent", canonicalUA)
+	applyClaudeNativeClientHeaders(r, ginHeaders, isAnthropicBase)
 	r.Header.Set("Connection", "keep-alive")
 	r.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 	if stream {
@@ -266,6 +268,48 @@ func applyClaudeHeaders(r *http.Request, auth *cliproxyauth.Auth, apiKey string,
 		r.Header.Set("Accept", "application/json")
 	}
 	util.ApplyCustomHeadersFromAttrs(r, attrs)
+}
+
+var claudePassthroughClientHeaders = [...]string{
+	"X-Claude-Code-Agent-Id",
+	"X-Claude-Code-Parent-Agent-Id",
+	"X-Claude-Remote-Container-Id",
+	"X-Claude-Remote-Session-Id",
+	"X-Client-App",
+	"X-Anthropic-Additional-Protection",
+}
+
+func applyClaudeNativeClientHeaders(r *http.Request, ginHeaders http.Header, isAnthropicBase bool) {
+	if r == nil {
+		return
+	}
+	if ginHeaders != nil {
+		for _, hdr := range claudePassthroughClientHeaders {
+			if val := strings.TrimSpace(ginHeaders.Get(hdr)); val != "" {
+				r.Header.Set(hdr, val)
+			}
+		}
+		if claudeUserAgentMeetsGate(ginHeaders.Get("User-Agent")) {
+			if asyncVal := strings.TrimSpace(ginHeaders.Get("X-Stainless-Async")); strings.EqualFold(asyncVal, "async") {
+				r.Header.Set("X-Stainless-Async", "async")
+			}
+		}
+	}
+	isCountTokens := r.URL != nil && strings.HasSuffix(strings.ToLower(r.URL.Path), "/count_tokens")
+	if isCountTokens {
+		r.Header.Del("X-Claude-Code-Request-Class")
+		if ginHeaders == nil || !claudeUserAgentMeetsGate(ginHeaders.Get("User-Agent")) || strings.TrimSpace(ginHeaders.Get("X-Stainless-Timeout")) == "" {
+			r.Header.Del("X-Stainless-Timeout")
+		} else {
+			r.Header.Set("X-Stainless-Timeout", strings.TrimSpace(ginHeaders.Get("X-Stainless-Timeout")))
+		}
+		return
+	}
+	if isAnthropicBase && strings.TrimSpace(r.Header.Get("X-Claude-Code-Agent-Id")) == "" {
+		if strings.TrimSpace(r.Header.Get("X-Claude-Code-Request-Class")) == "" {
+			r.Header.Set("X-Claude-Code-Request-Class", "main")
+		}
+	}
 }
 
 func claudeCreds(a *cliproxyauth.Auth) (apiKey, baseURL string) {

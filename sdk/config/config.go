@@ -38,6 +38,7 @@ type PayloadModelRule = bridgeconfig.PayloadModelRule
 
 type GeminiKey = bridgeconfig.GeminiKey
 type CodexKey = bridgeconfig.CodexKey
+type XAIKey = bridgeconfig.XAIKey
 type ClaudeKey = bridgeconfig.ClaudeKey
 type BedrockKey = bridgeconfig.BedrockKey
 type BedrockModel = bridgeconfig.BedrockModel
@@ -51,6 +52,11 @@ type CommandCodeKey = bridgeconfig.CommandCodeKey
 type CommandCodeModel = bridgeconfig.CommandCodeModel
 type MetaKey = bridgeconfig.MetaKey
 type MetaModel = bridgeconfig.MetaModel
+type Sub2APIModel = bridgeconfig.Sub2APIModel
+type ZhipuKey = bridgeconfig.ZhipuKey
+type DeepSeekKey = bridgeconfig.DeepSeekKey
+type MiniMaxKey = bridgeconfig.MiniMaxKey
+type TypeSafeKey = bridgeconfig.TypeSafeKey
 type VertexCompatKey = bridgeconfig.VertexCompatKey
 type VertexCompatModel = bridgeconfig.VertexCompatModel
 type OpenAICompatibility = bridgeconfig.OpenAICompatibility
@@ -66,6 +72,11 @@ const (
 	DefaultOllamaCloudBaseURL    = bridgeconfig.DefaultOllamaCloudBaseURL
 	DefaultCommandCodeBaseURL    = bridgeconfig.DefaultCommandCodeBaseURL
 	DefaultMetaBaseURL           = bridgeconfig.DefaultMetaBaseURL
+	DefaultXAIBaseURL            = bridgeconfig.DefaultXAIBaseURL
+	DefaultZhipuBaseURL          = bridgeconfig.DefaultZhipuBaseURL
+	DefaultDeepSeekBaseURL       = bridgeconfig.DefaultDeepSeekBaseURL
+	DefaultMiniMaxBaseURL        = bridgeconfig.DefaultMiniMaxBaseURL
+	DefaultTypeSafeBaseURL       = bridgeconfig.DefaultTypeSafeBaseURL
 	DefaultPprofAddr             = bridgeconfig.DefaultPprofAddr
 
 	DistributionWeighted     = bridgeconfig.DistributionWeighted

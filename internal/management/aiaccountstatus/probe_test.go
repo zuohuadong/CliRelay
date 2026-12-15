@@ -46,13 +46,6 @@ func TestParseKimiUsage(t *testing.T) {
 	}
 }
 
-func TestParseKiroQuota(t *testing.T) {
-	body := []byte(`{"subscriptionInfo":{"subscriptionTitle":"Pro"},"usageBreakdownList":[{"usageLimitWithPrecision":100,"currentUsageWithPrecision":40,"nextDateReset":1710000000}]}`)
-	quotas := parseKiroQuota(body)
-	if len(quotas) < 2 {
-		t.Fatalf("kiro=%+v", quotas)
-	}
-}
 
 func TestParseXAIBilling(t *testing.T) {
 	body := []byte(`{"config":{"creditUsagePercent":30,"currentPeriod":{"end":"2026-07-20T00:00:00Z"}}}`)
@@ -262,17 +255,6 @@ func TestParseKimiUsageNestedWindows(t *testing.T) {
 	}
 }
 
-func TestParseKiroQuotaIncludesTrial(t *testing.T) {
-	body := []byte(`{"subscriptionInfo":{"subscriptionTitle":"Pro"},"usageBreakdownList":[{
-		"usageLimitWithPrecision":100,"currentUsageWithPrecision":40,"nextDateReset":1784505600,
-		"freeTrialInfo":{"freeTrialStatus":"ACTIVE","usageLimitWithPrecision":20,"currentUsageWithPrecision":5,"freeTrialExpiry":1784592000}
-	}]}`)
-	items := parseKiroQuota(body)
-	trial := quotaByKey(items, "trial_quota")
-	if trial == nil || trial.Percent == nil || *trial.Percent != 75 || trial.ResetAt == nil {
-		t.Fatalf("trial=%+v", trial)
-	}
-}
 
 func TestParseXAIBillingFullSummaryAndPlan(t *testing.T) {
 	weekly := []byte(`{"config":{"currentPeriod":{"type":"WEEKLY","start":"2026-07-13T00:00:00Z","end":"2026-07-20T00:00:00Z"},"creditUsagePercent":30,"productUsage":[{"product":"grok-code","usagePercent":20}]}}`)

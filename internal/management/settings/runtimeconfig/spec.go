@@ -10,7 +10,9 @@ import (
 
 const (
 	RuntimeSettingGeminiKeys           = "gemini-api-key"
+	RuntimeSettingInteractionsKeys     = "interactions-api-key"
 	RuntimeSettingCodexKeys            = "codex-api-key"
+	RuntimeSettingXAIKeys              = "xai-api-key"
 	RuntimeSettingClaudeKeys           = "claude-api-key"
 	RuntimeSettingBedrockKeys          = "bedrock-api-key"
 	RuntimeSettingOpenCodeGoKeys       = "opencode-go-api-key"
@@ -39,7 +41,7 @@ type Spec struct {
 // providerAndRuntimeSpecs are the settings stored in runtime_settings from
 // the start; generalSpecs in spec_general.go joined them later.
 func providerAndRuntimeSpecs() []Spec {
-	return []Spec{
+	return append([]Spec{
 		{
 			Key: RuntimeSettingGeminiKeys,
 			Meaningful: func(cfg *config.Config) bool {
@@ -235,6 +237,50 @@ func providerAndRuntimeSpecs() []Spec {
 				holder := &config.Config{MetaKey: value}
 				holder.SanitizeMetaKeys()
 				cfg.MetaKey = holder.MetaKey
+				return true
+			},
+		},
+		{
+			Key: RuntimeSettingXAIKeys,
+			Meaningful: func(cfg *config.Config) bool {
+				return len(cfg.XAIKey) > 0
+			},
+			Value: func(cfg *config.Config) any {
+				holder := &config.Config{XAIKey: append([]config.XAIKey(nil), cfg.XAIKey...)}
+				holder.SanitizeXAIKeys()
+				return holder.XAIKey
+			},
+			Apply: func(cfg *config.Config, raw json.RawMessage) bool {
+				var value []config.XAIKey
+				if err := json.Unmarshal(raw, &value); err != nil {
+					log.Warnf("runtimeconfig: decode %s: %v", RuntimeSettingXAIKeys, err)
+					return false
+				}
+				holder := &config.Config{XAIKey: value}
+				holder.SanitizeXAIKeys()
+				cfg.XAIKey = holder.XAIKey
+				return true
+			},
+		},
+		{
+			Key: RuntimeSettingInteractionsKeys,
+			Meaningful: func(cfg *config.Config) bool {
+				return len(cfg.InteractionsKey) > 0
+			},
+			Value: func(cfg *config.Config) any {
+				holder := &config.Config{InteractionsKey: append([]config.GeminiKey(nil), cfg.InteractionsKey...)}
+				holder.SanitizeInteractionsKeys()
+				return holder.InteractionsKey
+			},
+			Apply: func(cfg *config.Config, raw json.RawMessage) bool {
+				var value []config.GeminiKey
+				if err := json.Unmarshal(raw, &value); err != nil {
+					log.Warnf("runtimeconfig: decode %s: %v", RuntimeSettingInteractionsKeys, err)
+					return false
+				}
+				holder := &config.Config{InteractionsKey: value}
+				holder.SanitizeInteractionsKeys()
+				cfg.InteractionsKey = holder.InteractionsKey
 				return true
 			},
 		},
@@ -436,7 +482,7 @@ func providerAndRuntimeSpecs() []Spec {
 				return true
 			},
 		},
-	}
+	}, sub2apiProviderSpecs()...)
 }
 
 func codexIdentityFingerprintMeaningful(fp config.CodexIdentityFingerprintConfig) bool {

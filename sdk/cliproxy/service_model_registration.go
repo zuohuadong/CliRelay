@@ -262,9 +262,6 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) {
 		catalogRows, mappedOwners := oauthCatalogScope(a)
 		models = appendOAuthProviderModelConfigs(models, provider, authKind, catalogRows, mappedOwners)
 		models = applyExcludedModels(models, excluded)
-	case "qwen":
-		models = sdkmodelcatalog.StaticModelDefinitionsByChannel("qwen")
-		models = applyExcludedModels(models, excluded)
 	case "xai":
 		// Live xAI discovery returns only the models the account is entitled to
 		// today, so a newly released model id is unroutable until we ship a
@@ -273,9 +270,6 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) {
 		models, branch = s.selfListedModels(a, provider, excluded)
 		catalogRows, mappedOwners := oauthCatalogScope(a)
 		models = appendOAuthProviderModelConfigs(models, provider, authKind, catalogRows, mappedOwners)
-		models = applyExcludedModels(models, excluded)
-	case "iflow":
-		models = sdkmodelcatalog.StaticModelDefinitionsByChannel("iflow")
 		models = applyExcludedModels(models, excluded)
 	case "devin":
 		// The catalog is the one the Devin CLI reads for itself; there is no
@@ -293,6 +287,16 @@ func (s *Service) registerModelsForAuth(ctx context.Context, a *coreauth.Auth) {
 		models, branch = s.selfListedModels(a, provider, excluded)
 		catalogRows, mappedOwners := oauthCatalogScope(a)
 		models = appendOAuthProviderModelConfigs(models, provider, authKind, catalogRows, mappedOwners)
+		models = applyExcludedModels(models, excluded)
+	case "zhipu", "deepseek", "minimax", "typesafe":
+		var handled bool
+		models, excluded, handled = s.resolveSub2APIServiceModels(a, provider, authKind, excluded)
+		if !handled {
+			if s.registerOpenAICompatModels(a, provider, compatProviderKey, compatDisplayName, compatDetected) {
+				logModelRegistration(a, provider, authKind, "openai-compat", nil)
+				return
+			}
+		}
 		models = applyExcludedModels(models, excluded)
 	default:
 		if s.registerOpenAICompatModels(a, provider, compatProviderKey, compatDisplayName, compatDetected) {

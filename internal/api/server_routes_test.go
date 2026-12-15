@@ -79,7 +79,6 @@ func TestPublicAndOAuthRoutesRemainStable(t *testing.T) {
 		"GET /anthropic/callback",
 		"GET /codex/callback",
 		"GET /google/callback",
-		"GET /iflow/callback",
 		"GET /antigravity/callback",
 		"GET /xai/callback",
 	}

@@ -105,13 +105,20 @@ func ReloadKeys(store RuntimeSettingsStore, cfg *config.Config, keys ...string) 
 // providerIDKeys are the settings whose entries carry stable provider IDs.
 var providerIDKeys = []string{
 	runtimeconfig.RuntimeSettingGeminiKeys,
+	runtimeconfig.RuntimeSettingInteractionsKeys,
 	runtimeconfig.RuntimeSettingCodexKeys,
+	runtimeconfig.RuntimeSettingXAIKeys,
 	runtimeconfig.RuntimeSettingClaudeKeys,
 	runtimeconfig.RuntimeSettingBedrockKeys,
 	runtimeconfig.RuntimeSettingOpenCodeGoKeys,
 	runtimeconfig.RuntimeSettingClineKeys,
 	runtimeconfig.RuntimeSettingOllamaCloudKeys,
 	runtimeconfig.RuntimeSettingCommandCodeKeys,
+	runtimeconfig.RuntimeSettingMetaKeys,
+	runtimeconfig.RuntimeSettingZhipuKeys,
+	runtimeconfig.RuntimeSettingDeepSeekKeys,
+	runtimeconfig.RuntimeSettingMiniMaxKeys,
+	runtimeconfig.RuntimeSettingTypeSafeKeys,
 	runtimeconfig.RuntimeSettingOpenAICompatibility,
 	runtimeconfig.RuntimeSettingVertexCompatKeys,
 }

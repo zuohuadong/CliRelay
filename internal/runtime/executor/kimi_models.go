@@ -129,7 +129,7 @@ func DiscoverKimiModels(ctx context.Context, auth *cliproxyauth.Auth, cfg *confi
 		return nil, errKimiModelsNoToken
 	}
 
-	modelsURL := strings.TrimRight(kimiauth.KimiAPIBaseURL, "/") + kimiModelsPath
+	modelsURL := strings.TrimRight(kimiauth.ResolveKimiBaseURL(auth), "/") + kimiModelsPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
 	if err != nil {
 		return nil, err

@@ -145,8 +145,14 @@ type Config struct {
 	// GeminiKey defines Gemini API key configurations with optional routing overrides.
 	GeminiKey []GeminiKey `yaml:"gemini-api-key" json:"gemini-api-key"`
 
+	// InteractionsKey defines native Google Interactions API key configurations.
+	InteractionsKey []GeminiKey `yaml:"interactions-api-key,omitempty" json:"interactions-api-key,omitempty"`
+
 	// Codex defines a list of Codex API key configurations as specified in the YAML configuration file.
 	CodexKey []CodexKey `yaml:"codex-api-key" json:"codex-api-key"`
+
+	// XAIKey defines native xAI API key configurations.
+	XAIKey []XAIKey `yaml:"xai-api-key,omitempty" json:"xai-api-key,omitempty"`
 
 	// ClaudeKey defines a list of Claude API key configurations as specified in the YAML configuration file.
 	ClaudeKey []ClaudeKey `yaml:"claude-api-key" json:"claude-api-key"`
@@ -168,6 +174,18 @@ type Config struct {
 
 	// MetaKey defines Meta Muse API key configurations.
 	MetaKey []MetaKey `yaml:"meta-api-key,omitempty" json:"meta-api-key,omitempty"`
+
+	// ZhipuKey defines Zhipu GLM multi-protocol API key configurations.
+	ZhipuKey []ZhipuKey `yaml:"zhipu-api-key,omitempty" json:"zhipu-api-key,omitempty"`
+
+	// DeepSeekKey defines DeepSeek API key configurations.
+	DeepSeekKey []DeepSeekKey `yaml:"deepseek-api-key,omitempty" json:"deepseek-api-key,omitempty"`
+
+	// MiniMaxKey defines MiniMax multi-protocol & image API key configurations.
+	MiniMaxKey []MiniMaxKey `yaml:"minimax-api-key,omitempty" json:"minimax-api-key,omitempty"`
+
+	// TypeSafeKey defines TypeSafe / Jev API key configurations for POST /v1/systemone.
+	TypeSafeKey []TypeSafeKey `yaml:"typesafe-api-key,omitempty" json:"typesafe-api-key,omitempty"`
 
 	// ClaudeHeaderDefaults configures default header values for Claude API requests.
 	// These are used as fallbacks when the client does not send its own headers.
@@ -250,7 +268,7 @@ type Config struct {
 
 	// OAuthModelAlias defines global model name aliases for OAuth/file-backed auth channels.
 	// These aliases affect both model listing and model routing for supported channels:
-	// gemini-cli, vertex, aistudio, antigravity, claude, codex, qwen, xai, iflow, kimi.
+	// gemini-cli, vertex, aistudio, antigravity, claude, codex, xai, kimi.
 	//
 	// NOTE: This does not apply to existing per-credential model alias features under:
 	// gemini-api-key, codex-api-key, claude-api-key, openai-compatibility, vertex-api-key, and ampcode.

@@ -19,7 +19,9 @@ import (
 // - Exit condition: callers move to runtimeconfig/sqlstore settings packages directly; do not add new imports here.
 const (
 	RuntimeSettingGeminiKeys           = runtimeconfig.RuntimeSettingGeminiKeys
+	RuntimeSettingInteractionsKeys     = runtimeconfig.RuntimeSettingInteractionsKeys
 	RuntimeSettingCodexKeys            = runtimeconfig.RuntimeSettingCodexKeys
+	RuntimeSettingXAIKeys              = runtimeconfig.RuntimeSettingXAIKeys
 	RuntimeSettingClaudeKeys           = runtimeconfig.RuntimeSettingClaudeKeys
 	RuntimeSettingBedrockKeys          = runtimeconfig.RuntimeSettingBedrockKeys
 	RuntimeSettingOpenCodeGoKeys       = runtimeconfig.RuntimeSettingOpenCodeGoKeys
@@ -27,6 +29,10 @@ const (
 	RuntimeSettingOllamaCloudKeys      = runtimeconfig.RuntimeSettingOllamaCloudKeys
 	RuntimeSettingCommandCodeKeys      = runtimeconfig.RuntimeSettingCommandCodeKeys
 	RuntimeSettingMetaKeys             = runtimeconfig.RuntimeSettingMetaKeys
+	RuntimeSettingZhipuKeys            = runtimeconfig.RuntimeSettingZhipuKeys
+	RuntimeSettingDeepSeekKeys         = runtimeconfig.RuntimeSettingDeepSeekKeys
+	RuntimeSettingMiniMaxKeys          = runtimeconfig.RuntimeSettingMiniMaxKeys
+	RuntimeSettingTypeSafeKeys         = runtimeconfig.RuntimeSettingTypeSafeKeys
 	RuntimeSettingOpenAICompatibility  = runtimeconfig.RuntimeSettingOpenAICompatibility
 	RuntimeSettingVertexCompatKeys     = runtimeconfig.RuntimeSettingVertexCompatKeys
 	RuntimeSettingClaudeHeaderDefaults = runtimeconfig.RuntimeSettingClaudeHeaderDefaults
@@ -156,7 +162,9 @@ func buildTenantRuntimeConfig(base *config.Config, tenantID string, includeShare
 	tenantCfg.DetachRuntimeSettingState()
 
 	tenantCfg.GeminiKey = nil
+	tenantCfg.InteractionsKey = nil
 	tenantCfg.CodexKey = nil
+	tenantCfg.XAIKey = nil
 	tenantCfg.ClaudeKey = nil
 	tenantCfg.BedrockKey = nil
 	tenantCfg.OpenCodeGoKey = nil
@@ -164,6 +172,10 @@ func buildTenantRuntimeConfig(base *config.Config, tenantID string, includeShare
 	tenantCfg.OllamaCloudKey = nil
 	tenantCfg.CommandCodeKey = nil
 	tenantCfg.MetaKey = nil
+	tenantCfg.ZhipuKey = nil
+	tenantCfg.DeepSeekKey = nil
+	tenantCfg.MiniMaxKey = nil
+	tenantCfg.TypeSafeKey = nil
 	tenantCfg.OpenAICompatibility = nil
 	tenantCfg.VertexCompatAPIKey = nil
 	tenantCfg.ClaudeHeaderDefaults = config.ClaudeHeaderDefaults{}

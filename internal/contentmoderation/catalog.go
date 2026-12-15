@@ -104,6 +104,9 @@ func ProviderChannelRefs(cfg *config.Config) []ChannelRef {
 	for _, entry := range cfg.GeminiKey {
 		addKey(entry.ID)
 	}
+	for _, entry := range cfg.InteractionsKey {
+		addKey(entry.ID)
+	}
 	for _, entry := range cfg.ClaudeKey {
 		addKey(entry.ID)
 	}
@@ -111,6 +114,9 @@ func ProviderChannelRefs(cfg *config.Config) []ChannelRef {
 		addKey(entry.ID)
 	}
 	for _, entry := range cfg.CodexKey {
+		addKey(entry.ID)
+	}
+	for _, entry := range cfg.XAIKey {
 		addKey(entry.ID)
 	}
 	for _, entry := range cfg.OpenCodeGoKey {
@@ -123,6 +129,18 @@ func ProviderChannelRefs(cfg *config.Config) []ChannelRef {
 		addKey(entry.ID)
 	}
 	for _, entry := range cfg.CommandCodeKey {
+		addKey(entry.ID)
+	}
+	for _, entry := range cfg.ZhipuKey {
+		addKey(entry.ID)
+	}
+	for _, entry := range cfg.DeepSeekKey {
+		addKey(entry.ID)
+	}
+	for _, entry := range cfg.MiniMaxKey {
+		addKey(entry.ID)
+	}
+	for _, entry := range cfg.TypeSafeKey {
 		addKey(entry.ID)
 	}
 	for _, entry := range cfg.VertexCompatAPIKey {
@@ -200,6 +218,9 @@ func buildChannels(cfg *config.Config, auths []*coreauth.Auth, bindings map[stri
 		for _, entry := range cfg.GeminiKey {
 			add(simpleProviderChannel(entry.ID, entry.Name, "gemini", false))
 		}
+		for _, entry := range cfg.InteractionsKey {
+			add(simpleProviderChannel(entry.ID, entry.Name, "gemini-interactions", false))
+		}
 		for _, entry := range cfg.ClaudeKey {
 			add(simpleProviderChannel(entry.ID, entry.Name, "claude", false))
 		}
@@ -208,6 +229,9 @@ func buildChannels(cfg *config.Config, auths []*coreauth.Auth, bindings map[stri
 		}
 		for _, entry := range cfg.CodexKey {
 			add(simpleProviderChannel(entry.ID, entry.Name, "codex", false))
+		}
+		for _, entry := range cfg.XAIKey {
+			add(simpleProviderChannel(entry.ID, entry.Name, "xai", false))
 		}
 		for _, entry := range cfg.OpenCodeGoKey {
 			add(simpleProviderChannel(entry.ID, entry.Name, "opencode-go", entry.Disabled))
@@ -220,6 +244,18 @@ func buildChannels(cfg *config.Config, auths []*coreauth.Auth, bindings map[stri
 		}
 		for _, entry := range cfg.CommandCodeKey {
 			add(simpleProviderChannel(entry.ID, entry.Name, "commandcode", entry.Disabled))
+		}
+		for _, entry := range cfg.ZhipuKey {
+			add(simpleProviderChannel(entry.ID, entry.Name, "zhipu", entry.Disabled))
+		}
+		for _, entry := range cfg.DeepSeekKey {
+			add(simpleProviderChannel(entry.ID, entry.Name, "deepseek", entry.Disabled))
+		}
+		for _, entry := range cfg.MiniMaxKey {
+			add(simpleProviderChannel(entry.ID, entry.Name, "minimax", entry.Disabled))
+		}
+		for _, entry := range cfg.TypeSafeKey {
+			add(simpleProviderChannel(entry.ID, entry.Name, "typesafe", entry.Disabled))
 		}
 		for _, entry := range cfg.VertexCompatAPIKey {
 			add(simpleProviderChannel(entry.ID, "vertex", "vertex", false))

@@ -44,8 +44,14 @@ func (cfg *Config) EnsureProviderStableIDs() bool {
 	for i := range cfg.GeminiKey {
 		ensure(&cfg.GeminiKey[i].ID)
 	}
+	for i := range cfg.InteractionsKey {
+		ensure(&cfg.InteractionsKey[i].ID)
+	}
 	for i := range cfg.CodexKey {
 		ensure(&cfg.CodexKey[i].ID)
+	}
+	for i := range cfg.XAIKey {
+		ensure(&cfg.XAIKey[i].ID)
 	}
 	for i := range cfg.ClaudeKey {
 		ensure(&cfg.ClaudeKey[i].ID)
@@ -68,6 +74,18 @@ func (cfg *Config) EnsureProviderStableIDs() bool {
 	for i := range cfg.MetaKey {
 		ensure(&cfg.MetaKey[i].ID)
 	}
+	for i := range cfg.ZhipuKey {
+		ensure(&cfg.ZhipuKey[i].ID)
+	}
+	for i := range cfg.DeepSeekKey {
+		ensure(&cfg.DeepSeekKey[i].ID)
+	}
+	for i := range cfg.MiniMaxKey {
+		ensure(&cfg.MiniMaxKey[i].ID)
+	}
+	for i := range cfg.TypeSafeKey {
+		ensure(&cfg.TypeSafeKey[i].ID)
+	}
 	for i := range cfg.OpenAICompatibility {
 		ensure(&cfg.OpenAICompatibility[i].ID)
 		for j := range cfg.OpenAICompatibility[i].APIKeyEntries {
@@ -87,7 +105,9 @@ func PreserveMissingProviderStableIDs(previous, next *Config) {
 		return
 	}
 	preserveIDs(previous.GeminiKey, next.GeminiKey, func(v *GeminiKey) *string { return &v.ID })
+	preserveIDs(previous.InteractionsKey, next.InteractionsKey, func(v *GeminiKey) *string { return &v.ID })
 	preserveIDs(previous.CodexKey, next.CodexKey, func(v *CodexKey) *string { return &v.ID })
+	preserveIDs(previous.XAIKey, next.XAIKey, func(v *XAIKey) *string { return &v.ID })
 	preserveIDs(previous.ClaudeKey, next.ClaudeKey, func(v *ClaudeKey) *string { return &v.ID })
 	preserveIDs(previous.BedrockKey, next.BedrockKey, func(v *BedrockKey) *string { return &v.ID })
 	preserveIDs(previous.OpenCodeGoKey, next.OpenCodeGoKey, func(v *OpenCodeGoKey) *string { return &v.ID })
@@ -95,6 +115,10 @@ func PreserveMissingProviderStableIDs(previous, next *Config) {
 	preserveIDs(previous.OllamaCloudKey, next.OllamaCloudKey, func(v *OllamaCloudKey) *string { return &v.ID })
 	preserveIDs(previous.CommandCodeKey, next.CommandCodeKey, func(v *CommandCodeKey) *string { return &v.ID })
 	preserveIDs(previous.MetaKey, next.MetaKey, func(v *MetaKey) *string { return &v.ID })
+	preserveIDs(previous.ZhipuKey, next.ZhipuKey, func(v *ZhipuKey) *string { return &v.ID })
+	preserveIDs(previous.DeepSeekKey, next.DeepSeekKey, func(v *DeepSeekKey) *string { return &v.ID })
+	preserveIDs(previous.MiniMaxKey, next.MiniMaxKey, func(v *MiniMaxKey) *string { return &v.ID })
+	preserveIDs(previous.TypeSafeKey, next.TypeSafeKey, func(v *TypeSafeKey) *string { return &v.ID })
 	preserveIDs(previous.VertexCompatAPIKey, next.VertexCompatAPIKey, func(v *VertexCompatKey) *string { return &v.ID })
 	preserveIDs(previous.OpenAICompatibility, next.OpenAICompatibility, func(v *OpenAICompatibility) *string { return &v.ID })
 	for i := range next.OpenAICompatibility {

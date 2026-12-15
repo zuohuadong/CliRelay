@@ -28,12 +28,16 @@ func (s *ConfigSynthesizer) Synthesize(ctx *SynthesisContext) ([]*coreauth.Auth,
 
 	// Gemini API Keys
 	out = append(out, s.synthesizeGeminiKeys(ctx)...)
+	// Native Google Interactions API Keys
+	out = append(out, s.synthesizeInteractionsKeys(ctx)...)
 	// Claude API Keys
 	out = append(out, s.synthesizeClaudeKeys(ctx)...)
 	// AWS Bedrock Runtime credentials
 	out = append(out, s.synthesizeBedrockKeys(ctx)...)
 	// Codex API Keys
 	out = append(out, s.synthesizeCodexKeys(ctx)...)
+	// xAI API Keys
+	out = append(out, s.synthesizeXAIKeys(ctx)...)
 	// OpenCode Go API Keys
 	out = append(out, s.synthesizeOpenCodeGoKeys(ctx)...)
 	// Cline API Keys
@@ -44,6 +48,11 @@ func (s *ConfigSynthesizer) Synthesize(ctx *SynthesisContext) ([]*coreauth.Auth,
 	out = append(out, s.synthesizeCommandCodeKeys(ctx)...)
 	// Meta Muse API Keys
 	out = append(out, s.synthesizeMetaKeys(ctx)...)
+	// Zhipu GLM, DeepSeek, MiniMax & TypeSafe API Keys
+	out = append(out, s.synthesizeZhipuKeys(ctx)...)
+	out = append(out, s.synthesizeDeepSeekKeys(ctx)...)
+	out = append(out, s.synthesizeMiniMaxKeys(ctx)...)
+	out = append(out, s.synthesizeTypeSafeKeys(ctx)...)
 	// OpenAI-compat
 	out = append(out, s.synthesizeOpenAICompat(ctx)...)
 	// Vertex-compat

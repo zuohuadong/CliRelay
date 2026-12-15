@@ -84,13 +84,6 @@ func (e *GeminiVertexExecutor) EgressProxyURL(auth *cliproxyauth.Auth) string {
 	return resolveAuthProxyURL(e.cfg, auth)
 }
 
-func (e *IFlowExecutor) EgressProxyURL(auth *cliproxyauth.Auth) string {
-	if e == nil {
-		return ""
-	}
-	return resolveAuthProxyURL(e.cfg, auth)
-}
-
 // KimiExecutor serves Claude-format requests through a ClaudeExecutor built
 // from the same configuration, so both of its formats leave through this proxy.
 func (e *KimiExecutor) EgressProxyURL(auth *cliproxyauth.Auth) string {
@@ -116,13 +109,6 @@ func (e *OpenAICompatExecutor) EgressProxyURL(auth *cliproxyauth.Auth) string {
 }
 
 func (e *OpenCodeGoExecutor) EgressProxyURL(auth *cliproxyauth.Auth) string {
-	if e == nil {
-		return ""
-	}
-	return resolveAuthProxyURL(e.cfg, auth)
-}
-
-func (e *QwenExecutor) EgressProxyURL(auth *cliproxyauth.Auth) string {
 	if e == nil {
 		return ""
 	}

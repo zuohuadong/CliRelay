@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/translator/common"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -208,27 +209,28 @@ func ConvertOpenAIResponsesRequestToOpenAIChatCompletions(modelName string, inpu
 			// Built-in tools (e.g. {"type":"web_search"}) are already compatible with the Chat Completions schema.
 			// Only function tools need structural conversion because Chat Completions nests details under "function".
 			toolType := tool.Get("type").String()
-			if toolType != "" && toolType != "function" && tool.IsObject() {
-				// Almost all providers lack built-in tools, so we just ignore them.
-				// chatCompletionsTools = append(chatCompletionsTools, tool.Value())
+			if toolType != "" && toolType != "function" && toolType != "custom" && tool.IsObject() {
 				return true
 			}
 
 			chatTool := `{"type":"function","function":{}}`
-
-			// Convert tool structure from responses format to chat completions format
 			function := `{"name":"","description":"","parameters":{}}`
 
 			if name := tool.Get("name"); name.Exists() {
 				function, _ = sjson.Set(function, "name", name.String())
 			}
-
-			if description := tool.Get("description"); description.Exists() {
-				function, _ = sjson.Set(function, "description", description.String())
-			}
-
-			if parameters := tool.Get("parameters"); parameters.Exists() {
-				function, _ = sjson.SetRaw(function, "parameters", parameters.Raw)
+			if toolType == "custom" {
+				if desc := util.ResponsesCustomToolDescription(tool); desc != "" {
+					function, _ = sjson.Set(function, "description", desc)
+				}
+				function, _ = sjson.SetRaw(function, "parameters", util.ResponsesCustomToolInputSchema)
+			} else {
+				if description := tool.Get("description"); description.Exists() {
+					function, _ = sjson.Set(function, "description", description.String())
+				}
+				if parameters := tool.Get("parameters"); parameters.Exists() {
+					function, _ = sjson.SetRaw(function, "parameters", parameters.Raw)
+				}
 			}
 
 			chatTool, _ = sjson.SetRaw(chatTool, "function", function)

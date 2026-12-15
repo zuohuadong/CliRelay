@@ -26,7 +26,9 @@ func (cfg *Config) EnsureProviderStableIDsDeterministic(seed string) bool {
 	}
 	d := &stableIDDeriver{seed: strings.TrimSpace(seed), seen: make(map[string]struct{})}
 	ensureStableIDs(d, "gemini", cfg.GeminiKey, func(v *GeminiKey) *string { return &v.ID })
+	ensureStableIDs(d, "interactions", cfg.InteractionsKey, func(v *GeminiKey) *string { return &v.ID })
 	ensureStableIDs(d, "codex", cfg.CodexKey, func(v *CodexKey) *string { return &v.ID })
+	ensureStableIDs(d, "xai", cfg.XAIKey, func(v *XAIKey) *string { return &v.ID })
 	ensureStableIDs(d, "claude", cfg.ClaudeKey, func(v *ClaudeKey) *string { return &v.ID })
 	ensureStableIDs(d, "bedrock", cfg.BedrockKey, func(v *BedrockKey) *string { return &v.ID })
 	ensureStableIDs(d, "opencode-go", cfg.OpenCodeGoKey, func(v *OpenCodeGoKey) *string { return &v.ID })
@@ -34,6 +36,10 @@ func (cfg *Config) EnsureProviderStableIDsDeterministic(seed string) bool {
 	ensureStableIDs(d, "ollama-cloud", cfg.OllamaCloudKey, func(v *OllamaCloudKey) *string { return &v.ID })
 	ensureStableIDs(d, "commandcode", cfg.CommandCodeKey, func(v *CommandCodeKey) *string { return &v.ID })
 	ensureStableIDs(d, "meta", cfg.MetaKey, func(v *MetaKey) *string { return &v.ID })
+	ensureStableIDs(d, "zhipu", cfg.ZhipuKey, func(v *ZhipuKey) *string { return &v.ID })
+	ensureStableIDs(d, "deepseek", cfg.DeepSeekKey, func(v *DeepSeekKey) *string { return &v.ID })
+	ensureStableIDs(d, "minimax", cfg.MiniMaxKey, func(v *MiniMaxKey) *string { return &v.ID })
+	ensureStableIDs(d, "typesafe", cfg.TypeSafeKey, func(v *TypeSafeKey) *string { return &v.ID })
 	for i := range cfg.OpenAICompatibility {
 		ensureStableIDs(d, "openai-compatibility", cfg.OpenAICompatibility[i:i+1], func(v *OpenAICompatibility) *string { return &v.ID }, i)
 		ensureStableIDs(d, "openai-compatibility/"+strconv.Itoa(i)+"/api-key-entries", cfg.OpenAICompatibility[i].APIKeyEntries,

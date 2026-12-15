@@ -51,6 +51,7 @@ func (e *AntigravityExecutor) buildRequest(ctx context.Context, auth *cliproxyau
 	if projectID == "" {
 		return nil, nil, missingAntigravityProjectError(nil)
 	}
+	modelName = ResolveAntigravityBareGeminiModel(modelName, payload, auth)
 	payload = geminiToAntigravityForAuth(modelName, payload, projectID, sessionGeneration, antigravityCredentialID(auth))
 	payload, _ = sjson.SetBytes(payload, "model", modelName)
 

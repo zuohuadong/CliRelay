@@ -184,8 +184,8 @@ func TestClaudeExecutorIgnoresLearnedFingerprintBelowGate(t *testing.T) {
 	}
 
 	// A current client still takes over as soon as it is observed.
-	if got := h.send(claudeCodeHeaders("2.1.300")); got != "claude-cli/2.1.300 (external, cli)" {
-		t.Fatalf("current-client User-Agent = %q, want learned claude-cli/2.1.300", got)
+	if got := h.send(claudeCodeHeaders("2.1.350")); got != "claude-cli/2.1.350 (external, cli)" {
+		t.Fatalf("current-client User-Agent = %q, want learned claude-cli/2.1.350", got)
 	}
 }
 
@@ -195,14 +195,14 @@ func TestClaudeExecutorAppliesStoredFingerprintOnColdStart(t *testing.T) {
 	initIdentityFingerprintRuntimeDB(t)
 
 	h := newClaudeGateHarness(t, "claude-gate-cold")
-	h.seedStoredRecord("2.1.300")
+	h.seedStoredRecord("2.1.350")
 	clearRuntimeIdentityFingerprintMemory()
 
-	if got := h.send(nil); got != "claude-cli/2.1.300 (external, cli)" {
-		t.Fatalf("first request after restart User-Agent = %q, want stored claude-cli/2.1.300", got)
+	if got := h.send(nil); got != "claude-cli/2.1.350 (external, cli)" {
+		t.Fatalf("first request after restart User-Agent = %q, want stored claude-cli/2.1.350", got)
 	}
-	if got := h.lastBillingVersion(); !strings.HasPrefix(got, "2.1.300.") {
-		t.Fatalf("first request after restart cc_version = %q, want stored 2.1.300", got)
+	if got := h.lastBillingVersion(); !strings.HasPrefix(got, "2.1.350.") {
+		t.Fatalf("first request after restart cc_version = %q, want stored 2.1.350", got)
 	}
 }
 
@@ -213,18 +213,18 @@ func TestClaudeExecutorColdStartMergesIntoStoredFingerprint(t *testing.T) {
 	initIdentityFingerprintRuntimeDB(t)
 
 	h := newClaudeGateHarness(t, "claude-gate-cold-merge")
-	h.seedStoredRecord("2.1.300")
+	h.seedStoredRecord("2.1.350")
 
 	// Warm reference: the stored record is in memory.
 	clearRuntimeIdentityFingerprintMemory()
 	h.send(nil)
-	warm := h.send(claudeCodeHeaders("2.1.290"))
+	warm := h.send(claudeCodeHeaders("2.1.340"))
 
 	clearRuntimeIdentityFingerprintMemory()
-	cold := h.send(claudeCodeHeaders("2.1.290"))
+	cold := h.send(claudeCodeHeaders("2.1.340"))
 
-	if warm != "claude-cli/2.1.300 (external, cli)" {
-		t.Fatalf("warm User-Agent = %q, want stored newer claude-cli/2.1.300", warm)
+	if warm != "claude-cli/2.1.350 (external, cli)" {
+		t.Fatalf("warm User-Agent = %q, want stored newer claude-cli/2.1.350", warm)
 	}
 	if cold != warm {
 		t.Fatalf("cold User-Agent = %q, want the warm result %q", cold, warm)
@@ -249,10 +249,10 @@ func TestRuntimeIdentityFingerprintColdStartLoadIsBoundedAndOnce(t *testing.T) {
 			Provider:   provider,
 			AccountKey: accountKey,
 			ProfileKey: identityfingerprint.ProfileKeyDefault,
-			Version:    "2.1.300",
+			Version:    "2.1.350",
 			Fields: map[string]string{
-				identityfingerprint.FieldClaudeCLIVersion: "2.1.300",
-				identityfingerprint.FieldUserAgent:        "claude-cli/2.1.300 (external, cli)",
+				identityfingerprint.FieldClaudeCLIVersion: "2.1.350",
+				identityfingerprint.FieldUserAgent:        "claude-cli/2.1.350 (external, cli)",
 			},
 		}, nil
 	}

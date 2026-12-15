@@ -184,11 +184,11 @@ func (h *Handler) resolveDefaultVerifyModel(tenantID string, target *coreauth.Au
 		return "gpt-6.1-sol"
 	case "claude":
 		return "claude-sonnet-5-5"
-	case "gemini", "gemini-cli", "antigravity", "vertex":
+	case "gemini", "gemini-interactions", "gemini-cli", "antigravity", "vertex":
 		return "gemini-3.8-flash"
 	case "xai":
 		return "grok-4.7"
-	case "kimi":
+	case "kimi", "kimi-ai":
 		return "kimi-k3"
 	case "devin":
 		return "swe-2-flash"

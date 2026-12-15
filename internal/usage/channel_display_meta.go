@@ -31,7 +31,7 @@ func InferChannelDisplayMeta(label, source, model, providerHint string) (provide
 		authType = "api"
 	case strings.Contains(label, "@") || strings.Contains(source, "@"):
 		authType = "oauth"
-	case provider == "opencode-go" || provider == "openai-compatibility":
+	case provider == "opencode-go" || provider == "openai-compatibility" || provider == "zhipu" || provider == "deepseek" || provider == "minimax" || provider == "typesafe":
 		authType = "api"
 	case provider != "":
 		// Named upstream providers default to oauth-style channels when not an API key source.
@@ -77,8 +77,14 @@ func guessProviderFromLabel(label string) string {
 		return "xai"
 	case strings.Contains(key, "kimi"):
 		return "kimi"
-	case strings.Contains(key, "iflow"):
-		return "iflow"
+	case strings.Contains(key, "zhipu") || strings.Contains(key, "glm"):
+		return "zhipu"
+	case strings.Contains(key, "deepseek"):
+		return "deepseek"
+	case strings.Contains(key, "minimax"):
+		return "minimax"
+	case strings.Contains(key, "typesafe") || strings.Contains(key, "jev"):
+		return "typesafe"
 	default:
 		return ""
 	}
@@ -99,6 +105,8 @@ func guessProviderFromModel(model string) string {
 		return "gemini"
 	case strings.HasPrefix(model, "kimi") || strings.Contains(model, "moonshot"):
 		return "kimi"
+	case strings.HasPrefix(model, "jev-") || model == "jev":
+		return "typesafe"
 	case strings.HasPrefix(model, "deepseek") || strings.HasPrefix(model, "glm") || strings.HasPrefix(model, "qwen") || strings.HasPrefix(model, "minimax") || strings.HasPrefix(model, "mimo"):
 		// Common OpenCode Go / compat model ids when channel label is missing.
 		return "opencode-go"

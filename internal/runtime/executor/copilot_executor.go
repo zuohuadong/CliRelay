@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -12,6 +14,8 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
+	log "github.com/sirupsen/logrus"
 )
 
 // CopilotExecutor executes requests against GitHub Copilot inference endpoints.
@@ -73,7 +77,7 @@ func (e *CopilotExecutor) ensureFreshAuth(ctx context.Context, auth *cliproxyaut
 	return refreshed, nil
 }
 
-func prepareCopilotCompatAuth(auth *cliproxyauth.Auth) *cliproxyauth.Auth {
+func prepareCopilotCompatAuth(auth *cliproxyauth.Auth, payload []byte) *cliproxyauth.Auth {
 	baseURL, token, _, _ := copilotResolveCreds(auth)
 	cloned := &cliproxyauth.Auth{Provider: oauthsession.CopilotProvider}
 	if auth != nil {
@@ -91,24 +95,45 @@ func prepareCopilotCompatAuth(auth *cliproxyauth.Auth) *cliproxyauth.Auth {
 	cloned.Attributes["header:Copilot-Integration-Id"] = "copilot-sdk"
 	cloned.Attributes["header:X-GitHub-Api-Version"] = "2026-09-21"
 	cloned.Attributes["header:Openai-Intent"] = "conversation-edits"
+	cloned.Attributes["header:X-Initiator"] = DetectCopilotInitiator(payload)
+	if DetectCopilotVision(payload) {
+		cloned.Attributes["header:Copilot-Vision-Request"] = "true"
+	} else {
+		delete(cloned.Attributes, "header:Copilot-Vision-Request")
+	}
 	return cloned
 }
 
-func (e *CopilotExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Auth) error {
+func applyCopilotWireHeaders(req *http.Request, auth *cliproxyauth.Auth, payload []byte, stream bool) {
 	if req == nil {
-		return nil
+		return
 	}
 	_, token, _, _ := copilotResolveCreds(auth)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", oauthsession.CopilotCLIUserAgent)
 	req.Header.Set("Editor-Version", oauthsession.CopilotCLIEditor)
 	req.Header.Set("Copilot-Integration-Id", "copilot-sdk")
 	req.Header.Set("X-GitHub-Api-Version", "2026-09-21")
+	req.Header.Set("Openai-Intent", "conversation-edits")
+	req.Header.Set("X-Initiator", DetectCopilotInitiator(payload))
+	if DetectCopilotVision(payload) {
+		req.Header.Set("Copilot-Vision-Request", "true")
+	}
+	if stream {
+		req.Header.Set("Accept", "text/event-stream")
+	} else {
+		req.Header.Set("Accept", "application/json")
+	}
 	if auth != nil {
 		util.ApplyCustomHeadersFromAttrs(req, auth.Attributes)
 	}
+}
+
+func (e *CopilotExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Auth) error {
+	applyCopilotWireHeaders(req, auth, nil, false)
 	return nil
 }
 
@@ -130,12 +155,21 @@ func (e *CopilotExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Au
 	return newProxyAwareHTTPClient(ctx, e.cfg, fresh, 0).Do(httpReq)
 }
 
+func copilotShouldUseDirectResponses(req cliproxyexecutor.Request, opts cliproxyexecutor.Options) bool {
+	return opts.SourceFormat == sdktranslator.FormatOpenAIResponse && LookupCopilotCompatRule(req.Model).Endpoint == "/responses"
+}
+
 func (e *CopilotExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 	fresh, err := e.ensureFreshAuth(ctx, auth)
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}
-	return NewOpenAICompatExecutor(oauthsession.CopilotProvider, e.cfg).Execute(ctx, prepareCopilotCompatAuth(fresh), req, opts)
+	resolvedReq := req
+	resolvedReq.Model = ResolveCopilotVirtualTierModel(req.Model)
+	if copilotShouldUseDirectResponses(resolvedReq, opts) {
+		return e.executeNativeResponses(ctx, fresh, resolvedReq, opts)
+	}
+	return NewOpenAICompatExecutor(oauthsession.CopilotProvider, e.cfg).Execute(ctx, prepareCopilotCompatAuth(fresh, req.Payload), resolvedReq, opts)
 }
 
 func (e *CopilotExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
@@ -143,7 +177,115 @@ func (e *CopilotExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.
 	if err != nil {
 		return nil, err
 	}
-	return NewOpenAICompatExecutor(oauthsession.CopilotProvider, e.cfg).ExecuteStream(ctx, prepareCopilotCompatAuth(fresh), req, opts)
+	resolvedReq := req
+	resolvedReq.Model = ResolveCopilotVirtualTierModel(req.Model)
+	if copilotShouldUseDirectResponses(resolvedReq, opts) {
+		return e.executeNativeResponsesStream(ctx, fresh, resolvedReq, opts)
+	}
+	return NewOpenAICompatExecutor(oauthsession.CopilotProvider, e.cfg).ExecuteStream(ctx, prepareCopilotCompatAuth(fresh, req.Payload), resolvedReq, opts)
+}
+
+func (e *CopilotExecutor) executeNativeResponses(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
+	execCtx := newExecutionContext(ctx, e.Identifier(), e.cfg, auth, req, opts, ExecutionOptions{
+		TargetFormat:      sdktranslator.FormatOpenAIResponse,
+		TranslateAsStream: false,
+	})
+	reporter := execCtx.Reporter()
+	defer reporter.trackFailure(execCtx.Context, &err)
+
+	baseURL, _, _, _ := copilotResolveCreds(auth)
+	endpoint := strings.TrimRight(baseURL, "/") + "/responses"
+	body := NormalizeCopilotResponsesBody(execCtx.BaseModel, req.Payload, false)
+
+	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return resp, err
+	}
+	applyCopilotWireHeaders(httpReq, auth, req.Payload, false)
+	recorder := execCtx.Recorder()
+	recorder.RecordRequest(endpoint, http.MethodPost, httpReq.Header.Clone(), body)
+
+	httpResp, err := execCtx.HTTPClient(0).Do(httpReq)
+	if err != nil {
+		recorder.RecordResponseError(err)
+		return resp, err
+	}
+	defer func() { _ = httpResp.Body.Close() }()
+	recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
+	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		b := readUpstreamErrorBody(e.Identifier(), httpResp.Body)
+		recorder.AppendResponseChunk(b)
+		err = statusErr{code: httpResp.StatusCode, msg: string(b), headers: failureHeaders(httpResp.Header)}
+		return resp, err
+	}
+	data, err := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
+	if err != nil {
+		recorder.RecordResponseError(err)
+		return resp, err
+	}
+	recorder.AppendResponseChunk(data)
+	return cliproxyexecutor.Response{Payload: data, Headers: httpResp.Header.Clone()}, nil
+}
+
+func (e *CopilotExecutor) executeNativeResponsesStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
+	execCtx := newExecutionContext(ctx, e.Identifier(), e.cfg, auth, req, opts, ExecutionOptions{
+		TargetFormat:      sdktranslator.FormatOpenAIResponse,
+		TranslateAsStream: true,
+	})
+	reporter := execCtx.Reporter()
+	defer reporter.trackFailure(execCtx.Context, &err)
+
+	baseURL, _, _, _ := copilotResolveCreds(auth)
+	endpoint := strings.TrimRight(baseURL, "/") + "/responses"
+	body := NormalizeCopilotResponsesBody(execCtx.BaseModel, req.Payload, true)
+
+	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	applyCopilotWireHeaders(httpReq, auth, req.Payload, true)
+	recorder := execCtx.Recorder()
+	recorder.RecordRequest(endpoint, http.MethodPost, httpReq.Header.Clone(), body)
+
+	//nolint:bodyclose // closed in streaming goroutine
+	httpResp, err := execCtx.HTTPClient(0).Do(httpReq)
+	if err != nil {
+		recorder.RecordResponseError(err)
+		return nil, err
+	}
+	recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
+	if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+		b := readUpstreamErrorBody(e.Identifier(), httpResp.Body)
+		_ = httpResp.Body.Close()
+		recorder.AppendResponseChunk(b)
+		err = statusErr{code: httpResp.StatusCode, msg: string(b), headers: failureHeaders(httpResp.Header)}
+		return nil, err
+	}
+
+	out := make(chan cliproxyexecutor.StreamChunk)
+	go func() {
+		defer close(out)
+		defer func() {
+			if errClose := httpResp.Body.Close(); errClose != nil {
+				log.Errorf("copilot executor: close stream body error: %v", errClose)
+			}
+		}()
+		scanner := bufio.NewScanner(httpResp.Body)
+		scanner.Buffer(nil, streamScannerBuffer)
+		for scanner.Scan() {
+			line := scanner.Bytes()
+			recorder.AppendResponseChunk(line)
+			cloned := make([]byte, len(line)+1)
+			copy(cloned, line)
+			cloned[len(line)] = '\n'
+			out <- cliproxyexecutor.StreamChunk{Payload: cloned}
+		}
+		if errScan := scanner.Err(); errScan != nil {
+			recorder.RecordResponseError(errScan)
+			out <- cliproxyexecutor.StreamChunk{Err: errScan}
+		}
+	}()
+	return &cliproxyexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}, nil
 }
 
 func (e *CopilotExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
@@ -151,7 +293,9 @@ func (e *CopilotExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Au
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}
-	return NewOpenAICompatExecutor(oauthsession.CopilotProvider, e.cfg).CountTokens(ctx, prepareCopilotCompatAuth(fresh), req, opts)
+	resolvedReq := req
+	resolvedReq.Model = ResolveCopilotVirtualTierModel(req.Model)
+	return NewOpenAICompatExecutor(oauthsession.CopilotProvider, e.cfg).CountTokens(ctx, prepareCopilotCompatAuth(fresh, req.Payload), resolvedReq, opts)
 }
 
 func (e *CopilotExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {

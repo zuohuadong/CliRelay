@@ -29,6 +29,7 @@ type PayloadModelRule = coreconfig.PayloadModelRule
 
 type GeminiKey = coreconfig.GeminiKey
 type CodexKey = coreconfig.CodexKey
+type XAIKey = coreconfig.XAIKey
 type ClaudeKey = coreconfig.ClaudeKey
 type BedrockKey = coreconfig.BedrockKey
 type BedrockModel = coreconfig.BedrockModel
@@ -40,6 +41,13 @@ type OllamaCloudKey = coreconfig.OllamaCloudKey
 type OllamaCloudModel = coreconfig.OllamaCloudModel
 type CommandCodeKey = coreconfig.CommandCodeKey
 type CommandCodeModel = coreconfig.CommandCodeModel
+type MetaKey = coreconfig.MetaKey
+type MetaModel = coreconfig.MetaModel
+type Sub2APIModel = coreconfig.Sub2APIModel
+type ZhipuKey = coreconfig.ZhipuKey
+type DeepSeekKey = coreconfig.DeepSeekKey
+type MiniMaxKey = coreconfig.MiniMaxKey
+type TypeSafeKey = coreconfig.TypeSafeKey
 type VertexCompatKey = coreconfig.VertexCompatKey
 type VertexCompatModel = coreconfig.VertexCompatModel
 type OpenAICompatibility = coreconfig.OpenAICompatibility
@@ -54,6 +62,12 @@ const (
 	DefaultClineBaseURL          = coreconfig.DefaultClineBaseURL
 	DefaultOllamaCloudBaseURL    = coreconfig.DefaultOllamaCloudBaseURL
 	DefaultCommandCodeBaseURL    = coreconfig.DefaultCommandCodeBaseURL
+	DefaultMetaBaseURL           = coreconfig.DefaultMetaBaseURL
+	DefaultXAIBaseURL            = coreconfig.DefaultXAIBaseURL
+	DefaultZhipuBaseURL          = coreconfig.DefaultZhipuBaseURL
+	DefaultDeepSeekBaseURL       = coreconfig.DefaultDeepSeekBaseURL
+	DefaultMiniMaxBaseURL        = coreconfig.DefaultMiniMaxBaseURL
+	DefaultTypeSafeBaseURL       = coreconfig.DefaultTypeSafeBaseURL
 )
 
 func LoadConfig(configFile string) (*Config, error) { return coreconfig.LoadConfig(configFile) }

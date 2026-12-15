@@ -43,13 +43,31 @@ const (
 type KimiAuth struct {
 	deviceClient *DeviceFlowClient
 	cfg          *config.Config
+	domain       string
 }
 
-// NewKimiAuth creates a new KimiAuth service instance.
+// NewKimiAuth creates a new KimiAuth service instance for kimi.com.
 func NewKimiAuth(cfg *config.Config) *KimiAuth {
+	return NewKimiAuthWithDomain(cfg, KimiDefaultDomain)
+}
+
+// NewKimiAIAuth creates a new KimiAuth service instance for kimi.ai.
+func NewKimiAIAuth(cfg *config.Config) *KimiAuth {
+	return NewKimiAuthWithDomain(cfg, KimiAIDomain)
+}
+
+// NewKimiAuthWithDomain creates a new KimiAuth service instance for a specific domain.
+func NewKimiAuthWithDomain(cfg *config.Config, domain string) *KimiAuth {
+	return NewKimiAuthWithDomainAndProxy(cfg, domain, "")
+}
+
+// NewKimiAuthWithDomainAndProxy creates a domain- and proxy-aware KimiAuth instance.
+func NewKimiAuthWithDomainAndProxy(cfg *config.Config, domain, proxyURL string) *KimiAuth {
+	norm := NormalizeKimiDomain(domain)
 	return &KimiAuth{
-		deviceClient: NewDeviceFlowClient(cfg),
+		deviceClient: NewDeviceFlowClientWithDomainAndProxy(cfg, norm, "", proxyURL),
 		cfg:          cfg,
+		domain:       norm,
 	}
 }
 
@@ -68,6 +86,7 @@ func (k *KimiAuth) WaitForAuthorization(ctx context.Context, deviceCode *DeviceC
 	return &KimiAuthBundle{
 		TokenData: tokenData,
 		DeviceID:  k.deviceClient.deviceID,
+		Domain:    NormalizeKimiDomain(k.domain),
 	}, nil
 }
 
@@ -77,6 +96,14 @@ func (k *KimiAuth) CreateTokenStorage(bundle *KimiAuthBundle) *KimiTokenStorage 
 	if bundle.TokenData.ExpiresAt > 0 {
 		expired = time.Unix(bundle.TokenData.ExpiresAt, 0).UTC().Format(time.RFC3339)
 	}
+	dom := NormalizeKimiDomain(k.domain)
+	if bundle.Domain != "" {
+		dom = NormalizeKimiDomain(bundle.Domain)
+	}
+	tType := "kimi"
+	if IsKimiAIDomain(dom) {
+		tType = "kimi-ai"
+	}
 	return &KimiTokenStorage{
 		AccessToken:  bundle.TokenData.AccessToken,
 		RefreshToken: bundle.TokenData.RefreshToken,
@@ -84,7 +111,9 @@ func (k *KimiAuth) CreateTokenStorage(bundle *KimiAuthBundle) *KimiTokenStorage 
 		Scope:        bundle.TokenData.Scope,
 		DeviceID:     strings.TrimSpace(bundle.DeviceID),
 		Expired:      expired,
-		Type:         "kimi",
+		Type:         tType,
+		Domain:       dom,
+		BaseURL:      ResolveKimiAPIBaseURL(dom),
 	}
 }
 
@@ -93,6 +122,15 @@ type DeviceFlowClient struct {
 	httpClient *http.Client
 	cfg        *config.Config
 	deviceID   string
+	domain     string
+}
+
+func (c *DeviceFlowClient) deviceCodeURL() string {
+	return ResolveKimiOAuthHost(c.domain) + "/api/oauth/device_authorization"
+}
+
+func (c *DeviceFlowClient) tokenURL() string {
+	return ResolveKimiOAuthHost(c.domain) + "/api/oauth/token"
 }
 
 // NewDeviceFlowClient creates a new device flow client.
@@ -112,6 +150,11 @@ func NewDeviceFlowClientWithDeviceID(cfg *config.Config, deviceID string) *Devic
 // requests; see resolveAuthProxyURL in the executor package for what goes wrong
 // when the two diverge. An empty proxyURL keeps the configured default.
 func NewDeviceFlowClientWithProxy(cfg *config.Config, deviceID, proxyURL string) *DeviceFlowClient {
+	return NewDeviceFlowClientWithDomainAndProxy(cfg, KimiDefaultDomain, deviceID, proxyURL)
+}
+
+// NewDeviceFlowClientWithDomainAndProxy creates a domain-aware Kimi device flow client.
+func NewDeviceFlowClientWithDomainAndProxy(cfg *config.Config, domain, deviceID, proxyURL string) *DeviceFlowClient {
 	client := &http.Client{Timeout: 30 * time.Second}
 	var sdkCfg *config.SDKConfig
 	if cfg != nil {
@@ -137,6 +180,7 @@ func NewDeviceFlowClientWithProxy(cfg *config.Config, deviceID, proxyURL string)
 		httpClient: client,
 		cfg:        cfg,
 		deviceID:   resolvedDeviceID,
+		domain:     NormalizeKimiDomain(domain),
 	}
 }
 
@@ -187,7 +231,7 @@ func (c *DeviceFlowClient) RequestDeviceCode(ctx context.Context) (*DeviceCodeRe
 	data := url.Values{}
 	data.Set("client_id", kimiClientID)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, kimiDeviceCodeURL, strings.NewReader(data.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.deviceCodeURL(), strings.NewReader(data.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("kimi: failed to create device code request: %w", err)
 	}
@@ -275,7 +319,7 @@ func (c *DeviceFlowClient) exchangeDeviceCode(ctx context.Context, deviceCode st
 	data.Set("device_code", deviceCode)
 	data.Set("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, kimiTokenURL, strings.NewReader(data.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL(), strings.NewReader(data.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("kimi: failed to create token request: %w", err), false
 	}
@@ -365,7 +409,7 @@ func (c *DeviceFlowClient) refreshOnce(ctx context.Context, refreshToken string)
 	data.Set("grant_type", "refresh_token")
 	data.Set("refresh_token", refreshToken)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, kimiTokenURL, strings.NewReader(data.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL(), strings.NewReader(data.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("kimi: failed to create refresh request: %w", err)
 	}

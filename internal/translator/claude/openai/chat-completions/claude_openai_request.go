@@ -143,22 +143,19 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 	var translatedMessages []string
 	// Process messages and transform them to Claude Code format
 	if messages := root.Get("messages"); messages.Exists() && messages.IsArray() {
-		systemMessageIndex := -1
+		leadingSystemIndex := -1
+		conversationStarted := false
 		messages.ForEach(func(_, message gjson.Result) bool {
 			role := message.Get("role").String()
 			contentResult := message.Get("content")
 
 			switch role {
-			case "system":
-				if systemMessageIndex == -1 {
-					systemMsg := `{"role":"user","content":[]}`
-					translatedMessages = append(translatedMessages, systemMsg)
-					systemMessageIndex = len(translatedMessages) - 1
-				}
+			case "system", "developer":
+				var parts []string
 				if contentResult.Exists() && contentResult.Type == gjson.String && contentResult.String() != "" {
 					textPart := `{"type":"text","text":""}`
 					textPart, _ = sjson.Set(textPart, "text", contentResult.String())
-					translatedMessages[systemMessageIndex], _ = sjson.SetRaw(translatedMessages[systemMessageIndex], "content.-1", textPart)
+					parts = append(parts, textPart)
 				} else if contentResult.Exists() && contentResult.IsArray() {
 					contentResult.ForEach(func(_, part gjson.Result) bool {
 						// An empty part is skipped like an empty string content above:
@@ -166,12 +163,34 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 						if part.Get("type").String() == "text" && part.Get("text").String() != "" {
 							textPart := `{"type":"text","text":""}`
 							textPart, _ = sjson.Set(textPart, "text", part.Get("text").String())
-							translatedMessages[systemMessageIndex], _ = sjson.SetRaw(translatedMessages[systemMessageIndex], "content.-1", textPart)
+							parts = append(parts, textPart)
 						}
 						return true
 					})
 				}
+				if len(parts) == 0 {
+					return true
+				}
+				if !conversationStarted {
+					if leadingSystemIndex == -1 {
+						systemMsg := `{"role":"user","content":[]}`
+						translatedMessages = append(translatedMessages, systemMsg)
+						leadingSystemIndex = len(translatedMessages) - 1
+					}
+					for _, textPart := range parts {
+						translatedMessages[leadingSystemIndex], _ = sjson.SetRaw(translatedMessages[leadingSystemIndex], "content.-1", textPart)
+					}
+				} else {
+					// Keep mid-session system/developer reminders in place so append-only
+					// conversations never mutate the leading prefix and preserve Prompt Cache.
+					inPlaceMsg := `{"role":"user","content":[]}`
+					for _, textPart := range parts {
+						inPlaceMsg, _ = sjson.SetRaw(inPlaceMsg, "content.-1", textPart)
+					}
+					translatedMessages = append(translatedMessages, inPlaceMsg)
+				}
 			case "user", "assistant":
+				conversationStarted = true
 				msg := `{"role":"","content":[]}`
 				msg, _ = sjson.Set(msg, "role", role)
 
@@ -285,6 +304,7 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 				translatedMessages = append(translatedMessages, msg)
 
 			case "tool":
+				conversationStarted = true
 				// Handle tool result messages conversion
 				toolCallID := message.Get("tool_call_id").String()
 

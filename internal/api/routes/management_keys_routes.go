@@ -27,6 +27,11 @@ func registerManagementAPIKeyRoutes(group *gin.RouterGroup, h *managementhandler
 	group.PUT("/gemini-api-key", keys.PutGeminiKeys)
 	group.PATCH("/gemini-api-key", keys.PatchGeminiKey)
 	group.DELETE("/gemini-api-key", keys.DeleteGeminiKey)
+
+	group.GET("/interactions-api-key", keys.GetInteractionsKeys)
+	group.PUT("/interactions-api-key", keys.PutInteractionsKeys)
+	group.PATCH("/interactions-api-key", keys.PatchInteractionsKey)
+	group.DELETE("/interactions-api-key", keys.DeleteInteractionsKey)
 }
 
 func registerManagementProviderRoutes(group *gin.RouterGroup, h *managementhandlers.Handler) {
@@ -69,6 +74,31 @@ func registerManagementProviderRoutes(group *gin.RouterGroup, h *managementhandl
 	group.PUT("/meta-api-key", keys.PutMetaKeys)
 	group.PATCH("/meta-api-key", keys.PatchMetaKey)
 	group.DELETE("/meta-api-key", keys.DeleteMetaKey)
+
+	group.GET("/xai-api-key", keys.GetXAIKeys)
+	group.PUT("/xai-api-key", keys.PutXAIKeys)
+	group.PATCH("/xai-api-key", keys.PatchXAIKey)
+	group.DELETE("/xai-api-key", keys.DeleteXAIKey)
+
+	group.GET("/zhipu-api-key", keys.GetZhipuKeys)
+	group.PUT("/zhipu-api-key", keys.PutZhipuKeys)
+	group.PATCH("/zhipu-api-key", keys.PatchZhipuKey)
+	group.DELETE("/zhipu-api-key", keys.DeleteZhipuKey)
+
+	group.GET("/deepseek-api-key", keys.GetDeepSeekKeys)
+	group.PUT("/deepseek-api-key", keys.PutDeepSeekKeys)
+	group.PATCH("/deepseek-api-key", keys.PatchDeepSeekKey)
+	group.DELETE("/deepseek-api-key", keys.DeleteDeepSeekKey)
+
+	group.GET("/minimax-api-key", keys.GetMiniMaxKeys)
+	group.PUT("/minimax-api-key", keys.PutMiniMaxKeys)
+	group.PATCH("/minimax-api-key", keys.PatchMiniMaxKey)
+	group.DELETE("/minimax-api-key", keys.DeleteMiniMaxKey)
+
+	group.GET("/typesafe-api-key", keys.GetTypeSafeKeys)
+	group.PUT("/typesafe-api-key", keys.PutTypeSafeKeys)
+	group.PATCH("/typesafe-api-key", keys.PatchTypeSafeKey)
+	group.DELETE("/typesafe-api-key", keys.DeleteTypeSafeKey)
 
 	group.GET("/codex-api-key", keys.GetCodexKeys)
 	group.PUT("/codex-api-key", keys.PutCodexKeys)

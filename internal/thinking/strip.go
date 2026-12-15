@@ -39,13 +39,6 @@ func StripThinkingConfig(body []byte, provider string) []byte {
 		paths = []string{"reasoning_effort"}
 	case "codex", "xai":
 		paths = []string{"reasoning.effort"}
-	case "iflow":
-		paths = []string{
-			"chat_template_kwargs.enable_thinking",
-			"chat_template_kwargs.clear_thinking",
-			"reasoning_split",
-			"reasoning_effort",
-		}
 	default:
 		return body
 	}

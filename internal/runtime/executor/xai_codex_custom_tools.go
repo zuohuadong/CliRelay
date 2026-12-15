@@ -119,12 +119,14 @@ func xaiCustomToolAsFunction(tool gjson.Result) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	description := strings.TrimSpace(tool.Get("description").String())
-	if definition := strings.TrimSpace(tool.Get("format.definition").String()); definition != "" {
-		if description != "" {
-			description += "\n\n"
+	description := strings.TrimSpace(util.ResponsesCustomToolDescription(tool))
+	if !strings.EqualFold(strings.TrimSpace(tool.Get("format.type").String()), "grammar") {
+		if definition := strings.TrimSpace(tool.Get("format.definition").String()); definition != "" {
+			if description != "" {
+				description += "\n\n"
+			}
+			description += "Input format:\n" + definition
 		}
-		description += "Input format:\n" + definition
 	}
 	if description != "" {
 		out, err = sjson.SetBytes(out, "description", description)

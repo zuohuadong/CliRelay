@@ -17,14 +17,28 @@ func RecordFromAuthBundle(tokenStorage *internalkimi.KimiTokenStorage, authBundl
 		now = time.Now()
 	}
 
+	isAI := internalkimi.IsKimiAIDomain(authBundle.Domain) || internalkimi.IsKimiAIDomain(tokenStorage.Domain) || internalkimi.IsKimiAIDomain(tokenStorage.Type)
+	providerName := "kimi"
+	label := "Kimi User"
 	fileName := CredentialFileName(now)
+	if isAI {
+		providerName = "kimi-ai"
+		label = "Kimi.ai User"
+		fileName = fmt.Sprintf("kimi-ai-%d.json", now.UnixMilli())
+	}
+	meta := MetadataFromAuthBundle(authBundle, now)
+	if isAI {
+		meta["type"] = "kimi-ai"
+		meta["domain"] = internalkimi.KimiAIDomain
+		meta["base_url"] = internalkimi.KimiAIAPIBaseURL
+	}
 	return &coreauth.Auth{
 		ID:       fileName,
-		Provider: "kimi",
+		Provider: providerName,
 		FileName: fileName,
-		Label:    "Kimi User",
+		Label:    label,
 		Storage:  tokenStorage,
-		Metadata: MetadataFromAuthBundle(authBundle, now),
+		Metadata: meta,
 	}
 }
 

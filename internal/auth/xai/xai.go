@@ -19,7 +19,8 @@ import (
 )
 
 type XAIAuth struct {
-	httpClient *http.Client
+	httpClient      *http.Client
+	minPollInterval time.Duration
 }
 
 func NewXAIAuth(cfg *config.Config) *XAIAuth {

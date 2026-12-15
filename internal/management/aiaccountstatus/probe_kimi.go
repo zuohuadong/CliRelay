@@ -5,16 +5,16 @@ import (
 	"math"
 	"strings"
 
+	kimiauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/kimi"
 	managementapitools "github.com/router-for-me/CLIProxyAPI/v6/internal/management/apitools"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	"github.com/tidwall/gjson"
 )
 
-const kimiUsageURL = "https://api.kimi.com/coding/v1/usages"
-
 func probeKimi(ctx context.Context, svc *managementapitools.Service, auth *coreauth.Auth) (ProbeResult, error) {
-	body, err := doAuthGET(ctx, svc, auth, kimiUsageURL, nil, nil)
+	usageURL := strings.TrimRight(kimiauth.ResolveKimiBaseURL(auth), "/") + "/v1/usages"
+	body, err := doAuthGET(ctx, svc, auth, usageURL, nil, nil)
 	if err != nil {
 		return ProbeResult{}, err
 	}

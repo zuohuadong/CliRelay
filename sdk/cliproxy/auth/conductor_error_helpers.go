@@ -23,6 +23,7 @@ func cloneError(err *Error) *Error {
 		HTTPStatus:         err.HTTPStatus,
 		QuotaWindow:        err.QuotaWindow,
 		QuotaWindowMinutes: err.QuotaWindowMinutes,
+		ClientRequestFault: err.ClientRequestFault,
 	}
 }
 
@@ -60,6 +61,13 @@ func errorFromExecution(err error) *Error {
 	var qwp quotaWindowProvider
 	if errors.As(err, &qwp) && qwp != nil {
 		result.QuotaWindow, result.QuotaWindowMinutes = qwp.QuotaWindow()
+	}
+	type clientFaultProvider interface {
+		ClientRequestFault() bool
+	}
+	var cfp clientFaultProvider
+	if errors.As(err, &cfp) && cfp != nil && cfp.ClientRequestFault() {
+		result.ClientRequestFault = true
 	}
 	return result
 }
@@ -137,8 +145,26 @@ func IsRequestFault(err error) bool {
 // invalid_request_error signal: failing it over would only send the same
 // content to more of the pool's accounts.
 func isRequestFault(err error) bool {
+	if isExplicitClientRequestFault(err) {
+		return true
+	}
 	return isRequestInvalidError(err) || isContentPolicyViolation(err) || isUpstreamContentRefusal(err) ||
 		isSessionSafetyBlockedError(err) || isModelAccessDeniedError(err)
+}
+
+func isExplicitClientRequestFault(err error) bool {
+	if err == nil {
+		return false
+	}
+	var authErr *Error
+	if errors.As(err, &authErr) && authErr != nil && authErr.ClientRequestFault {
+		return true
+	}
+	type clientFaultProvider interface {
+		ClientRequestFault() bool
+	}
+	var cfp clientFaultProvider
+	return errors.As(err, &cfp) && cfp != nil && cfp.ClientRequestFault()
 }
 
 // isModelAccessDeniedError reports whether the upstream refused the *model*, not

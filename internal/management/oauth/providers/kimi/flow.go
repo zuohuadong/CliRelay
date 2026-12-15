@@ -28,6 +28,8 @@ type SaveRecordFunc func(context.Context, *coreauth.Auth) (string, error)
 
 type DeviceLoginOptions struct {
 	Config     *config.Config
+	Domain     string
+	ProxyURL   string
 	Auth       DeviceAuth
 	Sessions   SessionCallbacks
 	SaveRecord SaveRecordFunc
@@ -60,9 +62,13 @@ func StartDeviceLogin(ctx context.Context, opts DeviceLoginOptions) (DeviceLogin
 	if state == "" {
 		state = fmt.Sprintf("kmi-%d", now().UnixNano())
 	}
+	providerName := "kimi"
+	if internalkimi.IsKimiAIDomain(opts.Domain) {
+		providerName = "kimi-ai"
+	}
 	auth := opts.Auth
 	if auth == nil {
-		auth = internalkimi.NewKimiAuth(opts.Config)
+		auth = internalkimi.NewKimiAuthWithDomainAndProxy(opts.Config, opts.Domain, opts.ProxyURL)
 	}
 
 	deviceFlow, err := auth.StartDeviceFlow(ctx)
@@ -80,7 +86,7 @@ func StartDeviceLogin(ctx context.Context, opts DeviceLoginOptions) (DeviceLogin
 		VerificationURI: deviceFlow.VerificationURI,
 		ExpiresIn:       deviceFlow.ExpiresIn,
 	}
-	opts.Sessions.register(state, "kimi")
+	opts.Sessions.register(state, providerName)
 
 	go func() {
 		fmt.Println("Waiting for authentication...")
@@ -107,7 +113,7 @@ func StartDeviceLogin(ctx context.Context, opts DeviceLoginOptions) (DeviceLogin
 		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
 		fmt.Println("You can now use Kimi services through this CLI")
 		opts.Sessions.complete(state)
-		opts.Sessions.completeProvider("kimi")
+		opts.Sessions.completeProvider(providerName)
 	}()
 
 	return result, nil

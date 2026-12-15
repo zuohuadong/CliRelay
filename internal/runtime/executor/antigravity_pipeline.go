@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
@@ -38,7 +39,17 @@ func (e *AntigravityExecutor) obfuscateSensitiveWords(payload []byte) []byte {
 
 func (e *AntigravityExecutor) buildAntigravityPayload(execCtx *ExecutionContext) ([]byte, error) {
 	body, originalTranslated := execCtx.TranslateRequestPair(execCtx.Request.Payload)
-	body, err := thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
+	resolvedBase := ResolveAntigravityBareGeminiModelWithRequest(execCtx.BaseModel, execCtx.Request.Model, body, execCtx.Auth)
+	applyModel := execCtx.Request.Model
+	if resolvedBase != "" && !strings.EqualFold(resolvedBase, execCtx.BaseModel) {
+		execCtx.BaseModel = resolvedBase
+		if parsed := thinking.ParseSuffix(execCtx.Request.Model); parsed.HasSuffix && parsed.RawSuffix != "" {
+			applyModel = resolvedBase + "(" + parsed.RawSuffix + ")"
+		} else {
+			applyModel = resolvedBase
+		}
+	}
+	body, err := thinking.ApplyThinking(body, applyModel, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +60,17 @@ func (e *AntigravityExecutor) buildAntigravityPayload(execCtx *ExecutionContext)
 
 func (e *AntigravityExecutor) buildAntigravityCountTokensPayload(execCtx *ExecutionContext) ([]byte, error) {
 	body, _ := execCtx.TranslateRequestPair(execCtx.Request.Payload)
-	body, err := thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
+	resolvedBase := ResolveAntigravityBareGeminiModelWithRequest(execCtx.BaseModel, execCtx.Request.Model, body, execCtx.Auth)
+	applyModel := execCtx.Request.Model
+	if resolvedBase != "" && !strings.EqualFold(resolvedBase, execCtx.BaseModel) {
+		execCtx.BaseModel = resolvedBase
+		if parsed := thinking.ParseSuffix(execCtx.Request.Model); parsed.HasSuffix && parsed.RawSuffix != "" {
+			applyModel = resolvedBase + "(" + parsed.RawSuffix + ")"
+		} else {
+			applyModel = resolvedBase
+		}
+	}
+	body, err := thinking.ApplyThinking(body, applyModel, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}

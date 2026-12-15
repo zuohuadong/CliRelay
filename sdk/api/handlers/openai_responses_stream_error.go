@@ -106,6 +106,9 @@ func openAIResponsesStreamErrorDetails(status int, errText string) (string, stri
 	}
 
 	code := openAIResponsesStreamErrorCode(status)
+	if status == http.StatusForbidden && IsDevinContentPolicyText(errText) {
+		code = "unauthorized_client"
+	}
 
 	trimmed := strings.TrimSpace(errText)
 	if trimmed != "" && json.Valid([]byte(trimmed)) {

@@ -28,6 +28,7 @@ import (
 // requests go to the gateway's chat completions endpoint; Claude-format requests
 // and token counts go to its Anthropic-compatible endpoint through claude.
 type KimiExecutor struct {
+	id  string
 	cfg *config.Config
 	// claude serves the Claude-format requests and is built from cfg, so they
 	// resolve the credential's proxy, payload rules, request log and Claude
@@ -41,11 +42,21 @@ type KimiExecutor struct {
 
 // NewKimiExecutor creates a new Kimi executor.
 func NewKimiExecutor(cfg *config.Config) *KimiExecutor {
-	return &KimiExecutor{cfg: cfg, claude: NewClaudeExecutor(cfg)}
+	return &KimiExecutor{id: "kimi", cfg: cfg, claude: NewClaudeExecutor(cfg)}
+}
+
+// NewKimiAIExecutor creates a new Kimi.ai executor bound to the "kimi-ai" identifier.
+func NewKimiAIExecutor(cfg *config.Config) *KimiExecutor {
+	return &KimiExecutor{id: "kimi-ai", cfg: cfg, claude: NewClaudeExecutor(cfg)}
 }
 
 // Identifier returns the executor identifier.
-func (e *KimiExecutor) Identifier() string { return "kimi" }
+func (e *KimiExecutor) Identifier() string {
+	if e != nil && strings.TrimSpace(e.id) != "" {
+		return e.id
+	}
+	return "kimi"
+}
 
 // PrepareRequest injects Kimi credentials into the outgoing HTTP request.
 func (e *KimiExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Auth) error {
@@ -78,8 +89,14 @@ func (e *KimiExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth,
 // Execute performs a non-streaming chat completion request to Kimi.
 func (e *KimiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
 	from := opts.SourceFormat
+	baseURL := kimiauth.ResolveKimiBaseURL(auth)
 	if from.String() == "claude" {
-		auth.Attributes["base_url"] = kimiauth.KimiAPIBaseURL
+		if auth != nil {
+			if auth.Attributes == nil {
+				auth.Attributes = make(map[string]string)
+			}
+			auth.Attributes["base_url"] = baseURL
+		}
 		return e.claude.Execute(ctx, auth, req, opts)
 	}
 
@@ -119,7 +136,7 @@ func (e *KimiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req
 		return resp, err
 	}
 
-	url := kimiauth.KimiAPIBaseURL + "/v1/chat/completions"
+	url := baseURL + "/v1/chat/completions"
 	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, url, bytes.NewReader(translated))
 	if err != nil {
 		return resp, err
@@ -177,8 +194,14 @@ func (e *KimiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req
 // ExecuteStream performs a streaming chat completion request to Kimi.
 func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
 	from := opts.SourceFormat
+	baseURL := kimiauth.ResolveKimiBaseURL(auth)
 	if from.String() == "claude" {
-		auth.Attributes["base_url"] = kimiauth.KimiAPIBaseURL
+		if auth != nil {
+			if auth.Attributes == nil {
+				auth.Attributes = make(map[string]string)
+			}
+			auth.Attributes["base_url"] = baseURL
+		}
 		return e.claude.ExecuteStream(ctx, auth, req, opts)
 	}
 
@@ -221,7 +244,7 @@ func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 		return nil, err
 	}
 
-	url := kimiauth.KimiAPIBaseURL + "/v1/chat/completions"
+	url := baseURL + "/v1/chat/completions"
 	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, url, bytes.NewReader(translated))
 	if err != nil {
 		return nil, err
@@ -307,7 +330,12 @@ func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 
 // CountTokens estimates token count for Kimi requests.
 func (e *KimiExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
-	auth.Attributes["base_url"] = kimiauth.KimiAPIBaseURL
+	if auth != nil {
+		if auth.Attributes == nil {
+			auth.Attributes = make(map[string]string)
+		}
+		auth.Attributes["base_url"] = kimiauth.ResolveKimiBaseURL(auth)
+	}
 	return e.claude.CountTokens(ctx, auth, req, opts)
 }
 
@@ -477,7 +505,8 @@ func (e *KimiExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*c
 	if errProxy != nil {
 		return nil, errProxy
 	}
-	client := kimiauth.NewDeviceFlowClientWithProxy(e.cfg, resolveKimiDeviceID(auth), proxyURL)
+	domain := kimiauth.ResolveKimiDomainFromAuth(auth)
+	client := kimiauth.NewDeviceFlowClientWithDomainAndProxy(e.cfg, domain, resolveKimiDeviceID(auth), proxyURL)
 	td, err := client.RefreshToken(ctx, refreshToken)
 	if err != nil {
 		return nil, err
@@ -493,7 +522,13 @@ func (e *KimiExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*c
 		exp := time.Unix(td.ExpiresAt, 0).UTC().Format(time.RFC3339)
 		auth.Metadata["expired"] = exp
 	}
-	auth.Metadata["type"] = "kimi"
+	if kimiauth.IsKimiAIDomain(domain) {
+		auth.Metadata["type"] = "kimi-ai"
+		auth.Metadata["domain"] = kimiauth.KimiAIDomain
+		auth.Metadata["base_url"] = kimiauth.KimiAIAPIBaseURL
+	} else {
+		auth.Metadata["type"] = "kimi"
+	}
 	now := time.Now().Format(time.RFC3339)
 	auth.Metadata["last_refresh"] = now
 	return auth, nil
@@ -506,9 +541,9 @@ func applyKimiHeaders(r *http.Request, token string, stream bool, cfg *config.Co
 	r.Header.Set("Authorization", "Bearer "+token)
 
 	// Use config values or defaults
-	userAgent := "KimiCLI/1.10.6"
+	userAgent := "KimiCLI/1.16.0"
 	platform := "kimi_cli"
-	version := "1.10.6"
+	version := "1.16.0"
 
 	if cfg != nil {
 		if cfg.KimiHeaderDefaults.UserAgent != "" {

@@ -31,7 +31,7 @@ var errNotSelfListing = errors.New("model lists: provider does not list models p
 // own models.
 func IsSelfListingProvider(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "antigravity", "xai", "kimi":
+	case "antigravity", "xai", "kimi", "kimi-ai":
 		return true
 	default:
 		return false
@@ -50,7 +50,7 @@ func DiscoverCredentialModels(ctx context.Context, auth *coreauth.Auth, cfg *con
 		return executor.DiscoverAntigravityModels(ctx, auth, cfg)
 	case "xai":
 		return executor.DiscoverXAIModels(ctx, auth, cfg)
-	case "kimi":
+	case "kimi", "kimi-ai":
 		return executor.DiscoverKimiModels(ctx, auth, cfg)
 	default:
 		return nil, errNotSelfListing

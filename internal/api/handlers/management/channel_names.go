@@ -107,6 +107,14 @@ func collectKnownChannelsWithPolicy(cfg *config.Config, auths []*coreauth.Auth, 
 				return nil, err
 			}
 		}
+		for _, entry := range cfg.InteractionsKey {
+			if strings.TrimSpace(entry.APIKey) == "" {
+				continue
+			}
+			if err := addKnownChannelWithPolicy(known, entry.Name, entry.Name, "Interactions API key config", failOnConflict); err != nil {
+				return nil, err
+			}
+		}
 		for _, entry := range cfg.ClaudeKey {
 			if strings.TrimSpace(entry.APIKey) == "" {
 				continue
@@ -128,6 +136,46 @@ func collectKnownChannelsWithPolicy(cfg *config.Config, auths []*coreauth.Auth, 
 				continue
 			}
 			if err := addKnownChannelWithPolicy(known, entry.Name, entry.Name, "Codex API key config", failOnConflict); err != nil {
+				return nil, err
+			}
+		}
+		for _, entry := range cfg.XAIKey {
+			if strings.TrimSpace(entry.APIKey) == "" {
+				continue
+			}
+			if err := addKnownChannelWithPolicy(known, entry.Name, entry.Name, "xAI API key config", failOnConflict); err != nil {
+				return nil, err
+			}
+		}
+		for _, entry := range cfg.ZhipuKey {
+			if strings.TrimSpace(entry.APIKey) == "" {
+				continue
+			}
+			if err := addKnownChannelWithPolicy(known, entry.Name, entry.Name, "Zhipu API key config", failOnConflict); err != nil {
+				return nil, err
+			}
+		}
+		for _, entry := range cfg.DeepSeekKey {
+			if strings.TrimSpace(entry.APIKey) == "" {
+				continue
+			}
+			if err := addKnownChannelWithPolicy(known, entry.Name, entry.Name, "DeepSeek API key config", failOnConflict); err != nil {
+				return nil, err
+			}
+		}
+		for _, entry := range cfg.MiniMaxKey {
+			if strings.TrimSpace(entry.APIKey) == "" {
+				continue
+			}
+			if err := addKnownChannelWithPolicy(known, entry.Name, entry.Name, "MiniMax API key config", failOnConflict); err != nil {
+				return nil, err
+			}
+		}
+		for _, entry := range cfg.TypeSafeKey {
+			if strings.TrimSpace(entry.APIKey) == "" {
+				continue
+			}
+			if err := addKnownChannelWithPolicy(known, entry.Name, entry.Name, "TypeSafe API key config", failOnConflict); err != nil {
 				return nil, err
 			}
 		}

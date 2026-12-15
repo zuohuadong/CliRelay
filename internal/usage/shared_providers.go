@@ -15,26 +15,38 @@ import (
 // sharing URLs and grant keys, so they must never be renamed.
 const (
 	ProviderKindGemini       = "gemini"
+	ProviderKindInteractions = "interactions"
 	ProviderKindCodex        = "codex"
+	ProviderKindXAI          = "xai"
 	ProviderKindClaude       = "claude"
 	ProviderKindBedrock      = "bedrock"
 	ProviderKindOpenCodeGo   = "opencode-go"
 	ProviderKindCline        = "cline"
 	ProviderKindOllamaCloud  = "ollama-cloud"
 	ProviderKindCommandCode  = "commandcode"
+	ProviderKindZhipu        = "zhipu"
+	ProviderKindDeepSeek     = "deepseek"
+	ProviderKindMiniMax      = "minimax"
+	ProviderKindTypeSafe     = "typesafe"
 	ProviderKindVertex       = "vertex"
 	ProviderKindOpenAICompat = "openai"
 )
 
 var providerKinds = []string{
 	ProviderKindGemini,
+	ProviderKindInteractions,
 	ProviderKindCodex,
+	ProviderKindXAI,
 	ProviderKindClaude,
 	ProviderKindBedrock,
 	ProviderKindOpenCodeGo,
 	ProviderKindCline,
 	ProviderKindOllamaCloud,
 	ProviderKindCommandCode,
+	ProviderKindZhipu,
+	ProviderKindDeepSeek,
+	ProviderKindMiniMax,
+	ProviderKindTypeSafe,
 	ProviderKindVertex,
 	ProviderKindOpenAICompat,
 }
@@ -84,8 +96,14 @@ func ListProviderResources(cfg *config.Config) []ProviderResource {
 	for _, entry := range cfg.GeminiKey {
 		appendKind(ProviderKindGemini, entry.ID, entry.Name)
 	}
+	for _, entry := range cfg.InteractionsKey {
+		appendKind(ProviderKindInteractions, entry.ID, entry.Name)
+	}
 	for _, entry := range cfg.CodexKey {
 		appendKind(ProviderKindCodex, entry.ID, entry.Name)
+	}
+	for _, entry := range cfg.XAIKey {
+		appendKind(ProviderKindXAI, entry.ID, entry.Name)
 	}
 	for _, entry := range cfg.ClaudeKey {
 		appendKind(ProviderKindClaude, entry.ID, entry.Name)
@@ -105,6 +123,18 @@ func ListProviderResources(cfg *config.Config) []ProviderResource {
 	for _, entry := range cfg.CommandCodeKey {
 		appendKind(ProviderKindCommandCode, entry.ID, entry.Name)
 	}
+	for _, entry := range cfg.ZhipuKey {
+		appendKind(ProviderKindZhipu, entry.ID, entry.Name)
+	}
+	for _, entry := range cfg.DeepSeekKey {
+		appendKind(ProviderKindDeepSeek, entry.ID, entry.Name)
+	}
+	for _, entry := range cfg.MiniMaxKey {
+		appendKind(ProviderKindMiniMax, entry.ID, entry.Name)
+	}
+	for _, entry := range cfg.TypeSafeKey {
+		appendKind(ProviderKindTypeSafe, entry.ID, entry.Name)
+	}
 	for _, entry := range cfg.VertexCompatAPIKey {
 		// A Vertex entry has no name; its prefix is the only label it carries.
 		appendKind(ProviderKindVertex, entry.ID, entry.Prefix)
@@ -119,13 +149,19 @@ func ListProviderResources(cfg *config.Config) []ProviderResource {
 // granted, by list.
 type SharedProviders struct {
 	Gemini              []config.GeminiKey
+	Interactions        []config.GeminiKey
 	Codex               []config.CodexKey
+	XAI                 []config.XAIKey
 	Claude              []config.ClaudeKey
 	Bedrock             []config.BedrockKey
 	OpenCodeGo          []config.OpenCodeGoKey
 	Cline               []config.ClineKey
 	OllamaCloud         []config.OllamaCloudKey
 	CommandCode         []config.CommandCodeKey
+	Zhipu               []config.ZhipuKey
+	DeepSeek            []config.DeepSeekKey
+	MiniMax             []config.MiniMaxKey
+	TypeSafe            []config.TypeSafeKey
 	OpenAICompatibility []config.OpenAICompatibility
 	VertexCompat        []config.VertexCompatKey
 }
@@ -171,9 +207,19 @@ func SharedProvidersForTenant(system *config.Config, tenantID string) SharedProv
 			shared.Gemini = append(shared.Gemini, cloneProviderEntry(entry))
 		}
 	}
+	for _, entry := range system.InteractionsKey {
+		if granted(ProviderKindInteractions, entry.ID) {
+			shared.Interactions = append(shared.Interactions, cloneProviderEntry(entry))
+		}
+	}
 	for _, entry := range system.CodexKey {
 		if granted(ProviderKindCodex, entry.ID) {
 			shared.Codex = append(shared.Codex, cloneProviderEntry(entry))
+		}
+	}
+	for _, entry := range system.XAIKey {
+		if granted(ProviderKindXAI, entry.ID) {
+			shared.XAI = append(shared.XAI, cloneProviderEntry(entry))
 		}
 	}
 	for _, entry := range system.ClaudeKey {
@@ -206,6 +252,26 @@ func SharedProvidersForTenant(system *config.Config, tenantID string) SharedProv
 			shared.CommandCode = append(shared.CommandCode, cloneProviderEntry(entry))
 		}
 	}
+	for _, entry := range system.ZhipuKey {
+		if granted(ProviderKindZhipu, entry.ID) {
+			shared.Zhipu = append(shared.Zhipu, cloneProviderEntry(entry))
+		}
+	}
+	for _, entry := range system.DeepSeekKey {
+		if granted(ProviderKindDeepSeek, entry.ID) {
+			shared.DeepSeek = append(shared.DeepSeek, cloneProviderEntry(entry))
+		}
+	}
+	for _, entry := range system.MiniMaxKey {
+		if granted(ProviderKindMiniMax, entry.ID) {
+			shared.MiniMax = append(shared.MiniMax, cloneProviderEntry(entry))
+		}
+	}
+	for _, entry := range system.TypeSafeKey {
+		if granted(ProviderKindTypeSafe, entry.ID) {
+			shared.TypeSafe = append(shared.TypeSafe, cloneProviderEntry(entry))
+		}
+	}
 	for _, entry := range system.OpenAICompatibility {
 		if granted(ProviderKindOpenAICompat, entry.ID) {
 			shared.OpenAICompatibility = append(shared.OpenAICompatibility, cloneProviderEntry(entry))
@@ -230,13 +296,19 @@ func MergeSharedProviders(cfg, system *config.Config, tenantID string) {
 	}
 	shared := SharedProvidersForTenant(system, tenantID)
 	cfg.GeminiKey = mergeByStableID(cfg.GeminiKey, shared.Gemini, func(e config.GeminiKey) string { return e.ID })
+	cfg.InteractionsKey = mergeByStableID(cfg.InteractionsKey, shared.Interactions, func(e config.GeminiKey) string { return e.ID })
 	cfg.CodexKey = mergeByStableID(cfg.CodexKey, shared.Codex, func(e config.CodexKey) string { return e.ID })
+	cfg.XAIKey = mergeByStableID(cfg.XAIKey, shared.XAI, func(e config.XAIKey) string { return e.ID })
 	cfg.ClaudeKey = mergeByStableID(cfg.ClaudeKey, shared.Claude, func(e config.ClaudeKey) string { return e.ID })
 	cfg.BedrockKey = mergeByStableID(cfg.BedrockKey, shared.Bedrock, func(e config.BedrockKey) string { return e.ID })
 	cfg.OpenCodeGoKey = mergeByStableID(cfg.OpenCodeGoKey, shared.OpenCodeGo, func(e config.OpenCodeGoKey) string { return e.ID })
 	cfg.ClineKey = mergeByStableID(cfg.ClineKey, shared.Cline, func(e config.ClineKey) string { return e.ID })
 	cfg.OllamaCloudKey = mergeByStableID(cfg.OllamaCloudKey, shared.OllamaCloud, func(e config.OllamaCloudKey) string { return e.ID })
 	cfg.CommandCodeKey = mergeByStableID(cfg.CommandCodeKey, shared.CommandCode, func(e config.CommandCodeKey) string { return e.ID })
+	cfg.ZhipuKey = mergeByStableID(cfg.ZhipuKey, shared.Zhipu, func(e config.ZhipuKey) string { return e.ID })
+	cfg.DeepSeekKey = mergeByStableID(cfg.DeepSeekKey, shared.DeepSeek, func(e config.DeepSeekKey) string { return e.ID })
+	cfg.MiniMaxKey = mergeByStableID(cfg.MiniMaxKey, shared.MiniMax, func(e config.MiniMaxKey) string { return e.ID })
+	cfg.TypeSafeKey = mergeByStableID(cfg.TypeSafeKey, shared.TypeSafe, func(e config.TypeSafeKey) string { return e.ID })
 	cfg.OpenAICompatibility = mergeByStableID(cfg.OpenAICompatibility, shared.OpenAICompatibility, func(e config.OpenAICompatibility) string { return e.ID })
 	cfg.VertexCompatAPIKey = mergeByStableID(cfg.VertexCompatAPIKey, shared.VertexCompat, func(e config.VertexCompatKey) string { return e.ID })
 }

@@ -153,9 +153,11 @@ func ReloadScopeForKey(key string) ReloadScope {
 	switch key {
 	case RuntimeSettingOAuthExcludedModels, RuntimeSettingOAuthModelAlias, RuntimeSettingForceModelPrefix:
 		return ReloadWithModels
-	case RuntimeSettingGeminiKeys, RuntimeSettingCodexKeys, RuntimeSettingClaudeKeys, RuntimeSettingBedrockKeys,
-		RuntimeSettingOpenCodeGoKeys, RuntimeSettingClineKeys, RuntimeSettingOllamaCloudKeys, RuntimeSettingCommandCodeKeys,
-		RuntimeSettingMetaKeys, RuntimeSettingOpenAICompatibility, RuntimeSettingVertexCompatKeys,
+	case RuntimeSettingGeminiKeys, RuntimeSettingInteractionsKeys, RuntimeSettingCodexKeys, RuntimeSettingXAIKeys,
+		RuntimeSettingClaudeKeys, RuntimeSettingBedrockKeys, RuntimeSettingOpenCodeGoKeys, RuntimeSettingClineKeys,
+		RuntimeSettingOllamaCloudKeys, RuntimeSettingCommandCodeKeys, RuntimeSettingMetaKeys,
+		RuntimeSettingZhipuKeys, RuntimeSettingDeepSeekKeys, RuntimeSettingMiniMaxKeys, RuntimeSettingTypeSafeKeys,
+		RuntimeSettingOpenAICompatibility, RuntimeSettingVertexCompatKeys,
 		RuntimeSettingClaudeHeaderDefaults, RuntimeSettingKimiHeaderDefaults, RuntimeSettingIdentityFingerprint,
 		RuntimeSettingCodexOAuthAdmission, RuntimeSettingPayload, RuntimeSettingProxyURL,
 		RuntimeSettingClaudeUpstreamRequestCompression:
@@ -169,9 +171,11 @@ func ReloadScopeForKey(key string) ReloadScope {
 // config-derived credentials are synthesised.
 func IsProviderListKey(key string) bool {
 	switch key {
-	case RuntimeSettingGeminiKeys, RuntimeSettingCodexKeys, RuntimeSettingClaudeKeys, RuntimeSettingBedrockKeys,
-		RuntimeSettingOpenCodeGoKeys, RuntimeSettingClineKeys, RuntimeSettingOllamaCloudKeys, RuntimeSettingCommandCodeKeys,
-		RuntimeSettingMetaKeys, RuntimeSettingOpenAICompatibility, RuntimeSettingVertexCompatKeys:
+	case RuntimeSettingGeminiKeys, RuntimeSettingInteractionsKeys, RuntimeSettingCodexKeys, RuntimeSettingXAIKeys,
+		RuntimeSettingClaudeKeys, RuntimeSettingBedrockKeys, RuntimeSettingOpenCodeGoKeys, RuntimeSettingClineKeys,
+		RuntimeSettingOllamaCloudKeys, RuntimeSettingCommandCodeKeys, RuntimeSettingMetaKeys,
+		RuntimeSettingZhipuKeys, RuntimeSettingDeepSeekKeys, RuntimeSettingMiniMaxKeys, RuntimeSettingTypeSafeKeys,
+		RuntimeSettingOpenAICompatibility, RuntimeSettingVertexCompatKeys:
 		return true
 	}
 	return false

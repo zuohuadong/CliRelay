@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 497; got != want {
+	if got, want := len(routes), 520; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -527,7 +527,6 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/identity-fingerprint",
 		"GET /v0/management/identity-fingerprint/account",
 		"GET /v0/management/identity-fingerprint/codex/recommendations",
-		"GET /v0/management/iflow-auth-url",
 		"GET /v0/management/image-generation/channels",
 		"GET /v0/management/image-generation/size-presets",
 		"GET /v0/management/image-generation/test/:task_id",
@@ -582,7 +581,6 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/public/usage/chart-data",
 		"GET /v0/management/public/usage/logs",
 		"GET /v0/management/public/usage/logs/:id/content",
-		"GET /v0/management/qwen-auth-url",
 		"GET /v0/management/quota-exceeded/switch-preview-model",
 		"GET /v0/management/quota-exceeded/switch-project",
 		"GET /v0/management/request-error-logs",
@@ -686,7 +684,6 @@ func expectedManagementRoutes() []string {
 		"POST /v0/management/auth-files/warmup/batch",
 		"POST /v0/management/auth-files/warmup/policies",
 		"POST /v0/management/auth-files/warmup/run",
-		"POST /v0/management/iflow-auth-url",
 		"POST /v0/management/image-generation/test",
 		"POST /v0/management/model-configs",
 		"POST /v0/management/model-openrouter-sync/run",
@@ -779,6 +776,32 @@ func expectedManagementRoutes() []string {
 		"PUT /v0/management/meta-api-key",
 		"PATCH /v0/management/meta-api-key",
 		"DELETE /v0/management/meta-api-key",
+		"GET /v0/management/xai-api-key",
+		"PUT /v0/management/xai-api-key",
+		"PATCH /v0/management/xai-api-key",
+		"DELETE /v0/management/xai-api-key",
+		"GET /v0/management/interactions-api-key",
+		"PUT /v0/management/interactions-api-key",
+		"PATCH /v0/management/interactions-api-key",
+		"DELETE /v0/management/interactions-api-key",
+		"GET /v0/management/zhipu-api-key",
+		"PUT /v0/management/zhipu-api-key",
+		"PATCH /v0/management/zhipu-api-key",
+		"DELETE /v0/management/zhipu-api-key",
+		"GET /v0/management/deepseek-api-key",
+		"PUT /v0/management/deepseek-api-key",
+		"PATCH /v0/management/deepseek-api-key",
+		"DELETE /v0/management/deepseek-api-key",
+		"GET /v0/management/minimax-api-key",
+		"PUT /v0/management/minimax-api-key",
+		"PATCH /v0/management/minimax-api-key",
+		"DELETE /v0/management/minimax-api-key",
+		"GET /v0/management/typesafe-api-key",
+		"PUT /v0/management/typesafe-api-key",
+		"PATCH /v0/management/typesafe-api-key",
+		"DELETE /v0/management/typesafe-api-key",
+		"GET /v0/management/kimi-ai-auth-url",
+		"GET /v0/management/xai-device-auth-url",
 		"GET /v8/management/server/server-id",
 		"GET /v8/management/server/latest-version",
 		"GET /v8/management/config",

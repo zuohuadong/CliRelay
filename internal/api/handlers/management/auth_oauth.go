@@ -18,9 +18,7 @@ import (
 	claudeprovider "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/claude"
 	codexprovider "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/codex"
 	geminicli "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/geminicli"
-	iflowprovider "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/iflow"
 	kimiprovider "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/kimi"
-	qwenprovider "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/qwen"
 	xaiprovider "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/xai"
 	oauthsession "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/session"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
@@ -454,34 +452,23 @@ func (h *Handler) RequestAntigravityToken(c *gin.Context) {
 	c.JSON(http.StatusOK, oauthStartPayload(oauthFlowRedirect, result.AuthURL, result.State, oauthSessionExpiry(time.Now()), nil))
 }
 
-func (h *Handler) RequestQwenToken(c *gin.Context) {
-	ctx := detachedAuthContext(c)
-	_, saveRecord, registerSession, _ := h.tenantOAuthBindings(c)
-
-	result, err := qwenprovider.StartDeviceLogin(ctx, qwenprovider.DeviceLoginOptions{
-		Config:     h.cfg,
-		SaveRecord: saveRecord,
-		Sessions: qwenprovider.SessionCallbacks{
-			Register: registerSession,
-			SetError: SetOAuthSessionError,
-			Complete: CompleteOAuthSession,
-		},
-	})
-	if err != nil {
-		log.Errorf("Failed to generate authorization URL: %v", err)
-		c.JSON(http.StatusInternalServerError, oauthStartFailure("failed to generate authorization url", err))
-		return
-	}
-
-	c.JSON(http.StatusOK, oauthStartPayload(oauthFlowDevice, result.AuthURL, result.State, deviceLoginExpiry(time.Now(), result.ExpiresIn), deviceLoginExtra(result.UserCode, result.VerificationURI, result.ExpiresIn)))
+func (h *Handler) RequestKimiToken(c *gin.Context) {
+	h.requestKimiTokenWithDomain(c, c.Query("domain"))
 }
 
-func (h *Handler) RequestKimiToken(c *gin.Context) {
+func (h *Handler) requestKimiTokenWithDomain(c *gin.Context, domain string) {
 	ctx := detachedAuthContext(c)
+	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
 	_, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
 
 	result, err := kimiprovider.StartDeviceLogin(ctx, kimiprovider.DeviceLoginOptions{
 		Config:     h.cfg,
+		Domain:     domain,
+		ProxyURL:   proxyURL,
 		SaveRecord: saveRecord,
 		Sessions: kimiprovider.SessionCallbacks{
 			Register:         registerSession,
@@ -500,6 +487,10 @@ func (h *Handler) RequestKimiToken(c *gin.Context) {
 }
 
 func (h *Handler) RequestXAIToken(c *gin.Context) {
+	if strings.EqualFold(strings.TrimSpace(c.Query("mode")), "device") || strings.EqualFold(strings.TrimSpace(c.Query("flow")), "device") {
+		h.RequestXAIDeviceToken(c)
+		return
+	}
 	ctx := detachedAuthContext(c)
 	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
 	if errProxy != nil {
@@ -550,101 +541,6 @@ func (h *Handler) RequestXAIToken(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, oauthStartPayload(oauthFlowRedirect, result.AuthURL, result.State, oauthSessionExpiry(time.Now()), nil))
-}
-
-func (h *Handler) RequestIFlowToken(c *gin.Context) {
-	ctx := detachedAuthContext(c)
-	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
-
-	result, err := iflowprovider.StartOAuthLogin(ctx, iflowprovider.OAuthLoginOptions{
-		AuthDir:             authDir,
-		Config:              h.cfg,
-		WebUI:               isWebUIRequest(c),
-		CallbackTarget:      h.managementCallbackURL,
-		WaitCallback:        WaitOAuthCallbackFile,
-		CallbackWaitTimeout: oauthCallbackWaitTimeout,
-		SaveRecord:          saveRecord,
-		Sessions: iflowprovider.SessionCallbacks{
-			Register:         registerSession,
-			SetError:         SetOAuthSessionError,
-			Complete:         CompleteOAuthSession,
-			CompleteProvider: completeProvider,
-		},
-	})
-	if err != nil {
-		switch {
-		case errors.Is(err, iflowprovider.ErrCallbackUnavailable):
-			log.WithError(err).Error("failed to compute iflow callback target")
-			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "code": "callback_server_unavailable", "error": "无法确定 iFlow OAuth 本地回调服务地址，请检查服务监听端口配置"})
-		case errors.Is(err, iflowprovider.ErrCallbackStart):
-			log.WithError(err).Error("failed to start iflow callback forwarder")
-			c.JSON(http.StatusInternalServerError, withErrorStatus(oauthStartFailure("failed to start callback server", err)))
-		default:
-			log.WithError(err).Error("failed to start iflow oauth flow")
-			c.JSON(http.StatusInternalServerError, withErrorStatus(oauthStartFailure("failed to start oauth flow", err)))
-		}
-		return
-	}
-
-	c.JSON(http.StatusOK, oauthStartPayload(oauthFlowRedirect, result.AuthURL, result.State, oauthSessionExpiry(time.Now()), nil))
-}
-
-func (h *Handler) RequestIFlowCookieToken(c *gin.Context) {
-	ctx := requestAuthContext(c)
-	authDir, saveRecord, _, _ := h.tenantOAuthBindings(c)
-
-	// Cookie login posts its fields as JSON, so the proxy id arrives in the body
-	// rather than the query string tenantOAuthBindings reads.
-	var payload struct {
-		Cookie  string `json:"cookie"`
-		ProxyID string `json:"proxy_id"`
-	}
-	if err := c.ShouldBindJSON(&payload); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "code": "invalid_request_body", "error": "请求体格式无效或缺少 cookie 字段，请传入包含有效 iFlow Cookie 的 JSON"})
-		return
-	}
-	saveWithProxy := func(ctx context.Context, record *coreauth.Auth) (string, error) {
-		managementauthfiles.BindProxyID(record, payload.ProxyID)
-		return saveRecord(ctx, record)
-	}
-
-	result, err := iflowprovider.AuthenticateCookie(ctx, payload.Cookie, iflowprovider.CookieLoginOptions{
-		Config:     h.cfg,
-		AuthDir:    authDir,
-		SaveRecord: saveWithProxy,
-	})
-	if err != nil {
-		var duplicate iflowprovider.DuplicateBXAuthError
-		switch {
-		case errors.Is(err, iflowprovider.ErrCookieRequired):
-			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "code": "missing_cookie", "error": "缺少必填参数 cookie，请粘贴完整的 iFlow 登录 Cookie"})
-		case errors.Is(err, iflowprovider.ErrDuplicateCheck):
-			log.WithError(err).Error("iflow cookie login failed duplicate check")
-			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "code": "duplicate_check_failed", "error": "检查重复 iFlow 凭据时发生服务端异常，请稍后重试"})
-		case errors.As(err, &duplicate):
-			c.JSON(http.StatusConflict, gin.H{"status": "error", "code": "duplicate_bxauth", "error": fmt.Sprintf("该 iFlow 账号（BXAuth）已存在于凭据文件 %q 中，无需重复导入", duplicate.ExistingFileName()), "existing_file": duplicate.ExistingFileName()})
-		case errors.Is(err, iflowprovider.ErrExtractEmail):
-			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "code": "invalid_cookie_token", "error": "无法从提供的 iFlow Cookie 中解析出账号邮箱，请确认 Cookie 完整且未过期"})
-		case errors.Is(err, iflowprovider.ErrSaveTokens):
-			log.WithError(err).Error("iflow cookie login failed to save tokens")
-			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "code": "save_tokens_failed", "error": "保存 iFlow 认证凭据失败，请检查服务器存储权限或磁盘空间"})
-		default:
-			c.JSON(http.StatusBadRequest, gin.H{
-				"status": "error",
-				"code":   "iflow_cookie_auth_failed",
-				"error":  fmt.Sprintf("iFlow Cookie 登录校验失败：%s", errclassify.SanitizeText(err.Error())),
-			})
-		}
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"status":     "ok",
-		"saved_path": result.SavedPath,
-		"email":      result.Email,
-		"expired":    result.Expired,
-		"type":       result.Type,
-	})
 }
 
 func (h *Handler) GetAuthStatus(c *gin.Context) {

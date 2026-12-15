@@ -47,9 +47,6 @@ type cliModeOptions struct {
 	codexLogin       bool
 	codexDeviceLogin bool
 	claudeLogin      bool
-	qwenLogin        bool
-	iflowLogin       bool
-	iflowCookie      bool
 	antigravityLogin bool
 	kimiLogin        bool
 	devinLogin       bool
@@ -76,9 +73,6 @@ func main() {
 	var codexLogin bool
 	var codexDeviceLogin bool
 	var claudeLogin bool
-	var qwenLogin bool
-	var iflowLogin bool
-	var iflowCookie bool
 	var noBrowser bool
 	var oauthCallbackPort int
 	var antigravityLogin bool
@@ -97,9 +91,6 @@ func main() {
 	flag.BoolVar(&codexLogin, "codex-login", false, "Login to Codex using OAuth")
 	flag.BoolVar(&codexDeviceLogin, "codex-device-login", false, "Login to Codex using device code flow")
 	flag.BoolVar(&claudeLogin, "claude-login", false, "Login to Claude using OAuth")
-	flag.BoolVar(&qwenLogin, "qwen-login", false, "Login to Qwen using OAuth")
-	flag.BoolVar(&iflowLogin, "iflow-login", false, "Login to iFlow using OAuth")
-	flag.BoolVar(&iflowCookie, "iflow-cookie", false, "Login to iFlow using Cookie")
 	flag.BoolVar(&noBrowser, "no-browser", false, "Don't open browser automatically for OAuth")
 	flag.IntVar(&oauthCallbackPort, "oauth-callback-port", 0, "Override OAuth callback port (defaults to provider-specific port)")
 	flag.BoolVar(&antigravityLogin, "antigravity-login", false, "Login to Antigravity using OAuth")
@@ -501,9 +492,6 @@ func main() {
 		codexLogin:       codexLogin,
 		codexDeviceLogin: codexDeviceLogin,
 		claudeLogin:      claudeLogin,
-		qwenLogin:        qwenLogin,
-		iflowLogin:       iflowLogin,
-		iflowCookie:      iflowCookie,
 		antigravityLogin: antigravityLogin,
 		kimiLogin:        kimiLogin,
 		devinLogin:       devinLogin,
@@ -529,12 +517,6 @@ func runSelectedMode(cfg *config.Config, configFilePath string, options *cmd.Log
 		cmd.DoCodexDeviceLogin(cfg, options)
 	case mode.claudeLogin:
 		cmd.DoClaudeLogin(cfg, options)
-	case mode.qwenLogin:
-		cmd.DoQwenLogin(cfg, options)
-	case mode.iflowLogin:
-		cmd.DoIFlowLogin(cfg, options)
-	case mode.iflowCookie:
-		cmd.DoIFlowCookieAuth(cfg, options)
 	case mode.kimiLogin:
 		cmd.DoKimiLogin(cfg, options)
 	case mode.devinLogin:

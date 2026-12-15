@@ -20,8 +20,6 @@ import (
 //   - codex
 //   - xai
 //   - minimax (image models only)
-//   - qwen
-//   - iflow
 //   - kimi
 //   - opencode-go
 //   - cline
@@ -36,7 +34,7 @@ func GetStaticModelDefinitionsByChannel(channel string) []*ModelInfo {
 		return GetClaudeModels()
 	case "bedrock":
 		return GetBedrockModels()
-	case "gemini":
+	case "gemini", "gemini-interactions", "interactions":
 		return GetGeminiModels()
 	case "vertex":
 		return GetGeminiVertexModels()
@@ -48,13 +46,15 @@ func GetStaticModelDefinitionsByChannel(channel string) []*ModelInfo {
 		return GetOpenAIModels()
 	case "xai", "x-ai", "grok":
 		return GetXAIModels()
+	case "zhipu", "glm":
+		return GetZhipuModels()
+	case "deepseek":
+		return GetDeepSeekModels()
 	case "minimax":
 		return GetMiniMaxModels()
-	case "qwen":
-		return GetQwenModels()
-	case "iflow":
-		return GetIFlowModels()
-	case "kimi":
+	case "typesafe", "jev":
+		return GetTypeSafeModels()
+	case "kimi", "kimi-ai":
 		return GetKimiModels()
 	case "opencode-go":
 		return GetOpenCodeGoModels()
@@ -117,8 +117,6 @@ func LookupStaticModelInfo(modelID string) *ModelInfo {
 		GetOpenAIModels(),
 		GetXAIModels(),
 		GetMiniMaxModels(),
-		GetQwenModels(),
-		GetIFlowModels(),
 		GetKimiModels(),
 		GetOpenCodeGoModels(),
 		GetClineModels(),
@@ -127,6 +125,9 @@ func LookupStaticModelInfo(modelID string) *ModelInfo {
 		GetMetaModels(),
 		GetCopilotModels(),
 		GetGoogleUltraModels(),
+		GetZhipuModels(),
+		GetDeepSeekModels(),
+		GetTypeSafeModels(),
 	}
 	for _, models := range allModels {
 		for _, m := range models {

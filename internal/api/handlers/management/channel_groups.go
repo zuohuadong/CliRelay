@@ -121,6 +121,9 @@ func collectChannelDescriptors(cfg *config.Config, auths []*coreauth.Auth) []cha
 		for _, entry := range cfg.GeminiKey {
 			push(entry.Name, entry.Prefix, "gemini", providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("gemini", nil))
 		}
+		for _, entry := range cfg.InteractionsKey {
+			push(entry.Name, entry.Prefix, "gemini-interactions", providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("gemini-interactions", nil))
+		}
 		for _, entry := range cfg.ClaudeKey {
 			push(entry.Name, entry.Prefix, "claude", providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("claude", nil))
 		}
@@ -129,6 +132,9 @@ func collectChannelDescriptors(cfg *config.Config, auths []*coreauth.Auth) []cha
 		}
 		for _, entry := range cfg.CodexKey {
 			push(entry.Name, entry.Prefix, "codex", providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("codex", nil))
+		}
+		for _, entry := range cfg.XAIKey {
+			push(entry.Name, entry.Prefix, "xai", providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("xai", nil))
 		}
 		for _, entry := range cfg.OpenCodeGoKey {
 			push(entry.Name, entry.Prefix, "opencode-go", providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("opencode-go", nil))
@@ -144,6 +150,18 @@ func collectChannelDescriptors(cfg *config.Config, auths []*coreauth.Auth) []cha
 		}
 		for _, entry := range cfg.MetaKey {
 			push(entry.Name, entry.Prefix, "meta", entry.Disabled || providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("meta", nil))
+		}
+		for _, entry := range cfg.ZhipuKey {
+			push(entry.Name, entry.Prefix, "zhipu", entry.Disabled || providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("zhipu", nil))
+		}
+		for _, entry := range cfg.DeepSeekKey {
+			push(entry.Name, entry.Prefix, "deepseek", entry.Disabled || providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("deepseek", nil))
+		}
+		for _, entry := range cfg.MiniMaxKey {
+			push(entry.Name, entry.Prefix, "minimax", entry.Disabled || providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("minimax", nil))
+		}
+		for _, entry := range cfg.TypeSafeKey {
+			push(entry.Name, entry.Prefix, "typesafe", entry.Disabled || providerExcludesAllModels(entry.ExcludedModels), channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("typesafe", nil))
 		}
 		for _, entry := range cfg.VertexCompatAPIKey {
 			push("", entry.Prefix, "vertex", false, channelDisabledAuthorityConfig, managementauthfiles.BuildTagPayloadFromValues("vertex", nil))
@@ -513,7 +531,6 @@ func reservedPathRoutePrefixes() []string {
 		"/anthropic",
 		"/codex",
 		"/google",
-		"/iflow",
 		"/antigravity",
 	}
 }

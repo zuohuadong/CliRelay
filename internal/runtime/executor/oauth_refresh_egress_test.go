@@ -79,21 +79,6 @@ func TestOAuthRefreshLeavesThroughTheCredentialsPoolProxy(t *testing.T) {
 			metadata: map[string]any{"refresh_token": "egress-test-kimi-refresh-token"},
 			wantHost: "auth.kimi.com:443",
 		},
-		{
-			name:     "iflow oauth",
-			newExec:  func(cfg *config.Config) refresher { return NewIFlowExecutor(cfg) },
-			provider: "iflow",
-			metadata: map[string]any{"refresh_token": "egress-test-iflow-refresh-token"},
-			wantHost: "iflow.cn:443",
-		},
-		{
-			// An empty expiry can't be checked, so the key is refreshed anyway.
-			name:     "iflow cookie",
-			newExec:  func(cfg *config.Config) refresher { return NewIFlowExecutor(cfg) },
-			provider: "iflow",
-			metadata: map[string]any{"cookie": "BXAuth=egress-test", "email": "egress-test@example.com"},
-			wantHost: "iflow.cn:443",
-		},
 	}
 
 	for _, tc := range cases {

@@ -397,15 +397,16 @@ func TestExecutorsResolveTheirEgressProxy(t *testing.T) {
 		"codex-websockets": NewCodexWebsocketsExecutor(cfg),
 		"gemini":           NewGeminiExecutor(cfg),
 		"gemini-cli":       NewGeminiCLIExecutor(cfg),
-		"iflow":            NewIFlowExecutor(cfg),
 		"kimi":             NewKimiExecutor(cfg),
 		"minimax":          NewMiniMaxExecutor("minimax", cfg),
 		"ollama-cloud":     NewOllamaCloudExecutor(cfg),
 		"openai-compat":    NewOpenAICompatExecutor("openrouter", cfg),
 		"opencode-go":      NewOpenCodeGoExecutor(cfg),
-		"qwen":             NewQwenExecutor(cfg),
+		"deepseek":         NewDeepSeekExecutor(cfg),
+		"typesafe":         NewTypeSafeExecutor(cfg),
 		"vertex":           NewGeminiVertexExecutor(cfg),
 		"xai":              NewXAIExecutor(cfg),
+		"zhipu":            NewZhipuExecutor(cfg),
 	}
 	for name, exec := range executors {
 		resolver, ok := exec.(cliproxyauth.EgressProxyResolver)

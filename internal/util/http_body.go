@@ -12,7 +12,7 @@ const (
 
 func ProviderHTTPResponseLimit(provider string) int64 {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "codex-device", "codex-oauth", "claude-oauth", "gemini-oauth", "qwen-oauth", "iflow-oauth", "kimi-oauth", "antigravity-oauth":
+	case "codex-device", "codex-oauth", "claude-oauth", "gemini-oauth", "kimi-oauth", "antigravity-oauth":
 		return defaultProviderHTTPResponseLimit
 	default:
 		return defaultProviderHTTPResponseLimit

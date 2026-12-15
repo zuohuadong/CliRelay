@@ -92,12 +92,6 @@ func hintTargets() []hintTarget {
 			newAuth:     apiKeyAuth("gemini", ""),
 		},
 		{
-			name: "iflow", provider: "iflow", model: "hint-iflow-model",
-			source: sdktranslator.FormatOpenAI, payload: openAIChatPayload("hint-iflow-model"),
-			newExecutor: func() coreauth.ProviderExecutor { return executor.NewIFlowExecutor(cfg) },
-			newAuth:     apiKeyAuth("iflow", ""),
-		},
-		{
 			name: "kimi", provider: "kimi", model: "kimi-hint-model",
 			source: sdktranslator.FormatOpenAI, payload: openAIChatPayload("kimi-hint-model"),
 			newExecutor: func() coreauth.ProviderExecutor { return executor.NewKimiExecutor(cfg) },

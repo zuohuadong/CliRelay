@@ -249,12 +249,12 @@ func NormalizeProvider(provider string) (string, error) {
 		return "codex", nil
 	case "gemini", "google":
 		return "gemini", nil
-	case "iflow", "i-flow":
-		return "iflow", nil
 	case "antigravity", "anti-gravity":
 		return "antigravity", nil
-	case "qwen":
-		return "qwen", nil
+	case "kimi":
+		return "kimi", nil
+	case "kimi-ai", "kimiai", "kimi.ai":
+		return "kimi-ai", nil
 	case "xai", "x-ai", "x.ai", "grok":
 		return "xai", nil
 	case "devin", "cognition", "devin-cli":

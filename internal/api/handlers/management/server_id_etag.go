@@ -219,20 +219,14 @@ func (h *Handler) RequestOAuthURLV8(c *gin.Context) {
 		h.RequestGeminiCLIToken(c)
 	case "antigravity":
 		h.RequestAntigravityToken(c)
-	case "qwen":
-		h.RequestQwenToken(c)
-	case "kimi", "kimi-ai":
+	case "kimi":
 		h.RequestKimiToken(c)
+	case "kimi-ai":
+		h.RequestKimiAIToken(c)
 	case "xai":
 		h.RequestXAIToken(c)
 	case "devin":
 		h.RequestDevinToken(c)
-	case "iflow":
-		if c.Request != nil && c.Request.Method == http.MethodPost {
-			h.RequestIFlowCookieToken(c)
-			return
-		}
-		h.RequestIFlowToken(c)
 	case "meta", "meta-ai", "muse":
 		h.RequestMetaToken(c)
 	case "copilot", "github-copilot":
@@ -240,7 +234,7 @@ func (h *Handler) RequestOAuthURLV8(c *gin.Context) {
 	case "google-ultra", "google-ai-ultra":
 		h.RequestGoogleUltraToken(c)
 	default:
-		writeInvalidFieldError(c, "provider", "不支持的 OAuth provider，可选值：claude、codex、gemini-cli、antigravity、qwen、kimi、xai、devin、iflow、meta、copilot、google-ultra")
+		writeInvalidFieldError(c, "provider", "不支持的 OAuth provider，可选值：claude、codex、gemini-cli、antigravity、kimi、xai、devin、meta、copilot、google-ultra")
 	}
 }
 

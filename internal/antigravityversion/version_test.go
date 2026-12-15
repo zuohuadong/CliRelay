@@ -10,7 +10,7 @@ import (
 
 func TestUserAgentMatchesTheShippingHubShape(t *testing.T) {
 	got := UserAgentFallback()
-	want := "antigravity/hub/2.35.2 (aidev_client; os_type=darwin; arch=arm64; cl=1029311855)"
+	want := "antigravity/hub/2.40.0 (aidev_client; os_type=darwin; arch=arm64; cl=1042482837)"
 	if got != want {
 		t.Fatalf("UserAgentFallback() = %q, want %q", got, want)
 	}
@@ -24,14 +24,14 @@ func TestUnpinnedReleaseFallsBackToTheHighestPinnedPair(t *testing.T) {
 	defer restore()
 
 	got := UserAgent()
-	want := "antigravity/hub/2.35.2 (aidev_client; os_type=darwin; arch=arm64; cl=1029311855)"
+	want := "antigravity/hub/2.40.0 (aidev_client; os_type=darwin; arch=arm64; cl=1042482837)"
 	if got != want {
 		t.Fatalf("UserAgent() = %q, want %q", got, want)
 	}
 	if Version() != "2.99.0" {
 		t.Fatalf("Version() = %q, want the tracked release kept for logs", Version())
 	}
-	if !strings.Contains(got, changelists["2.35.2"]) {
+	if !strings.Contains(got, changelists["2.40.0"]) {
 		t.Fatalf("UserAgent() = %q, want the pinned changelist of the advertised release", got)
 	}
 }

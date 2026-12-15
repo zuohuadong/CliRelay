@@ -139,7 +139,13 @@ func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
 	cfg.SanitizeOllamaCloudKeys()
 	cfg.SanitizeCommandCodeKeys()
 	cfg.SanitizeMetaKeys()
+	cfg.SanitizeXAIKeys()
 	cfg.SanitizeGeminiKeys()
+	cfg.SanitizeInteractionsKeys()
+	cfg.SanitizeZhipuKeys()
+	cfg.SanitizeDeepSeekKeys()
+	cfg.SanitizeMiniMaxKeys()
+	cfg.SanitizeTypeSafeKeys()
 	cfg.SanitizeProxyWarmup()
 	cfg.SanitizeAccountStatusRefresh()
 

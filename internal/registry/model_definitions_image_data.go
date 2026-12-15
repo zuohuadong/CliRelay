@@ -96,7 +96,7 @@ func getMiniMaxImageModelDefinitions() []*ModelInfo {
 // classifier both resolve providers through GetXxxModels, and routing a model the
 // catalog cannot report leaves it selectable but unreachable.
 func GetMiniMaxModels() []*ModelInfo {
-	return getMiniMaxImageModelDefinitions()
+	return append(getMiniMaxImageModelDefinitions(), getMiniMaxChatModelDefinitions()...)
 }
 
 // getXAIImageModelDefinitions returns Grok Imagine image-generation models.

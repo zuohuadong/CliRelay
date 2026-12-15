@@ -53,10 +53,8 @@ func probeAuth(ctx context.Context, svc *managementapitools.Service, cfg *config
 		return probeClaude(ctx, svc, auth)
 	case "gemini-cli":
 		return probeGeminiCLI(ctx, svc, auth)
-	case "kimi":
+	case "kimi", "kimi-ai":
 		return probeKimi(ctx, svc, auth)
-	case "kiro":
-		return probeKiro(ctx, svc, auth)
 	case "xai", "grok":
 		return probeXAI(ctx, svc, auth)
 	case "antigravity":

@@ -151,7 +151,7 @@ func syncConfigDerivedAuthModels(cfg *config.Config, auth *coreauth.Auth) {
 		return
 	}
 	switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
-	case "opencode-go", "cline", "ollama-cloud", "commandcode", "meta":
+	case "opencode-go", "cline", "ollama-cloud", "commandcode", "meta", "xai", "gemini-interactions":
 		syncDynamicConfigAuthModels(reg, cfg, auth)
 	}
 }
@@ -217,6 +217,35 @@ func syncDynamicConfigAuthModels(reg sdkmodelcatalog.Registry, cfg *config.Confi
 			models = buildNamedConfigModels(entry.Models, staticModels, ownedBy, provider)
 		}
 		excluded = providerModelAccessExcludedModels(entry.ExcludedModels)
+	case "xai":
+		ownedBy = "xai"
+		entry := resolveConfigXAIKey(cfg, auth)
+		if entry == nil {
+			reg.UnregisterClient(auth.ID)
+			return
+		}
+		if len(entry.Models) > 0 {
+			models = buildNamedConfigModels(entry.Models, staticModels, ownedBy, provider)
+		}
+		excluded = entry.ExcludedModels
+	case "gemini-interactions":
+		ownedBy = "google"
+		entry := resolveConfigInteractionsKey(cfg, auth)
+		if entry == nil {
+			reg.UnregisterClient(auth.ID)
+			return
+		}
+		if len(entry.Models) > 0 {
+			models = buildNamedConfigModels(entry.Models, staticModels, ownedBy, provider)
+		}
+		excluded = entry.ExcludedModels
+	case "zhipu", "deepseek", "minimax", "typesafe":
+		var ok bool
+		models, excluded, ownedBy, ok = resolveSub2APIConfigModels(cfg, auth, provider, staticModels)
+		if !ok {
+			reg.UnregisterClient(auth.ID)
+			return
+		}
 	default:
 		reg.UnregisterClient(auth.ID)
 		return
@@ -227,6 +256,45 @@ func syncDynamicConfigAuthModels(reg sdkmodelcatalog.Registry, cfg *config.Confi
 		return
 	}
 	reg.RegisterClient(auth.ID, provider, applyConfigModelPrefixes(models, auth.Prefix, cfg.ForceModelPrefix))
+}
+
+func resolveConfigXAIKey(cfg *config.Config, auth *coreauth.Auth) *config.XAIKey {
+	if cfg == nil || auth == nil || auth.Attributes == nil {
+		return nil
+	}
+	attrKey := strings.TrimSpace(auth.Attributes["api_key"])
+	attrBase := strings.TrimSpace(auth.Attributes["base_url"])
+	for i := range cfg.XAIKey {
+		entry := &cfg.XAIKey[i]
+		cfgBase := strings.TrimSpace(entry.BaseURL)
+		if cfgBase == "" {
+			cfgBase = config.DefaultXAIBaseURL
+		}
+		if attrKey != "" && strings.EqualFold(strings.TrimSpace(entry.APIKey), attrKey) {
+			if attrBase == "" || strings.EqualFold(strings.TrimSuffix(cfgBase, "/"), strings.TrimSuffix(attrBase, "/")) {
+				return entry
+			}
+		}
+	}
+	return nil
+}
+
+func resolveConfigInteractionsKey(cfg *config.Config, auth *coreauth.Auth) *config.GeminiKey {
+	if cfg == nil || auth == nil || auth.Attributes == nil {
+		return nil
+	}
+	attrKey := strings.TrimSpace(auth.Attributes["api_key"])
+	attrBase := strings.TrimSpace(auth.Attributes["base_url"])
+	for i := range cfg.InteractionsKey {
+		entry := &cfg.InteractionsKey[i]
+		cfgBase := strings.TrimSpace(entry.BaseURL)
+		if attrKey != "" && strings.EqualFold(strings.TrimSpace(entry.APIKey), attrKey) {
+			if attrBase == "" || strings.EqualFold(strings.TrimSuffix(cfgBase, "/"), strings.TrimSuffix(attrBase, "/")) {
+				return entry
+			}
+		}
+	}
+	return nil
 }
 
 func resolveConfigMetaKey(cfg *config.Config, auth *coreauth.Auth) *config.MetaKey {
@@ -614,6 +682,8 @@ func RegisterExecutorForAuth(coreManager *coreauth.Manager, base *config.Config,
 	switch strings.ToLower(auth.Provider) {
 	case "gemini":
 		register(executor.NewGeminiExecutor(cfg))
+	case "gemini-interactions":
+		register(executor.NewGeminiInteractionsExecutor(cfg))
 	case "vertex":
 		register(executor.NewGeminiVertexExecutor(cfg))
 	case "gemini-cli":
@@ -636,12 +706,10 @@ func RegisterExecutorForAuth(coreManager *coreauth.Manager, base *config.Config,
 		register(executor.NewOpenCodeGoExecutor(cfg))
 	case "ollama-cloud":
 		register(executor.NewOllamaCloudExecutor(cfg))
-	case "qwen":
-		register(executor.NewQwenExecutor(cfg))
-	case "iflow":
-		register(executor.NewIFlowExecutor(cfg))
 	case "kimi":
 		register(executor.NewKimiExecutor(cfg))
+	case "kimi-ai":
+		register(executor.NewKimiAIExecutor(cfg))
 	case "xai":
 		register(executor.NewXAIExecutor(cfg))
 	case "devin":
@@ -652,6 +720,10 @@ func RegisterExecutorForAuth(coreManager *coreauth.Manager, base *config.Config,
 		register(executor.NewCopilotExecutor(cfg))
 	case "google-ultra":
 		register(executor.NewGoogleUltraExecutor(cfg))
+	case "zhipu", "deepseek", "typesafe":
+		if exec, ok := newSub2APIExecutor(strings.ToLower(strings.TrimSpace(auth.Provider)), cfg); ok {
+			register(exec)
+		}
 	case "minimax":
 		register(executor.NewMiniMaxExecutor(strings.ToLower(strings.TrimSpace(auth.Provider)), cfg))
 	default:
@@ -668,7 +740,7 @@ func openAICompatInfoFromAuth(auth *coreauth.Auth) (providerKey string, compatNa
 		return "", "", false
 	}
 	switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
-	case "ollama-cloud", "minimax", "meta", "copilot", "google-ultra":
+	case "ollama-cloud", "zhipu", "deepseek", "minimax", "typesafe", "meta", "copilot", "google-ultra", "xai", "kimi", "kimi-ai", "gemini-interactions":
 		return "", "", false
 	}
 	if len(auth.Attributes) > 0 {

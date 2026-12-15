@@ -320,7 +320,7 @@ func OAuthModelAliasChannel(provider, authKind string) string {
 			return ""
 		}
 		return "codex"
-	case "gemini-cli", "aistudio", "antigravity", "qwen", "xai", "iflow", "kimi":
+	case "gemini-cli", "aistudio", "antigravity", "xai", "kimi", "kimi-ai":
 		return provider
 	default:
 		return ""

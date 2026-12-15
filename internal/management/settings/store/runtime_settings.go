@@ -12,7 +12,9 @@ import (
 
 const (
 	RuntimeSettingGeminiKeys           = runtimeconfig.RuntimeSettingGeminiKeys
+	RuntimeSettingInteractionsKeys     = runtimeconfig.RuntimeSettingInteractionsKeys
 	RuntimeSettingCodexKeys            = runtimeconfig.RuntimeSettingCodexKeys
+	RuntimeSettingXAIKeys              = runtimeconfig.RuntimeSettingXAIKeys
 	RuntimeSettingClaudeKeys           = runtimeconfig.RuntimeSettingClaudeKeys
 	RuntimeSettingBedrockKeys          = runtimeconfig.RuntimeSettingBedrockKeys
 	RuntimeSettingOpenCodeGoKeys       = runtimeconfig.RuntimeSettingOpenCodeGoKeys
@@ -20,6 +22,10 @@ const (
 	RuntimeSettingOllamaCloudKeys      = runtimeconfig.RuntimeSettingOllamaCloudKeys
 	RuntimeSettingCommandCodeKeys      = runtimeconfig.RuntimeSettingCommandCodeKeys
 	RuntimeSettingMetaKeys             = runtimeconfig.RuntimeSettingMetaKeys
+	RuntimeSettingZhipuKeys            = runtimeconfig.RuntimeSettingZhipuKeys
+	RuntimeSettingDeepSeekKeys         = runtimeconfig.RuntimeSettingDeepSeekKeys
+	RuntimeSettingMiniMaxKeys          = runtimeconfig.RuntimeSettingMiniMaxKeys
+	RuntimeSettingTypeSafeKeys         = runtimeconfig.RuntimeSettingTypeSafeKeys
 	RuntimeSettingOpenAICompatibility  = runtimeconfig.RuntimeSettingOpenAICompatibility
 	RuntimeSettingVertexCompatKeys     = runtimeconfig.RuntimeSettingVertexCompatKeys
 	RuntimeSettingClaudeHeaderDefaults = runtimeconfig.RuntimeSettingClaudeHeaderDefaults

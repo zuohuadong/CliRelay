@@ -198,6 +198,7 @@ func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, cl
 		// can show description + pricing without management credentials.
 		enrichOpenAIModelsWithCatalog(tenantID, resp.Data)
 		enrichOpenAIModelsWithStaticCapabilities(resp.Data)
+		enrichPiOpenAIGrammarToolCapabilities(piCatalogRequested, resp.Data)
 
 		filteredJSON, err := json.Marshal(resp)
 		if err != nil {
@@ -614,4 +615,59 @@ func filterModelsNotInAccountCatalog(tenantID string, models []map[string]interf
 		kept = append(kept, model)
 	}
 	return kept
+}
+
+func enrichPiOpenAIGrammarToolCapabilities(piCatalogRequested bool, models []map[string]interface{}) {
+	for _, model := range models {
+		if model == nil {
+			continue
+		}
+		if !piCatalogRequested {
+			delete(model, "supports_openai_grammar_tools")
+			continue
+		}
+		id, _ := model["id"].(string)
+		model["supports_openai_grammar_tools"] = modelSupportsNativeOpenAIGrammarTools(strings.TrimSpace(id), model)
+	}
+}
+
+func modelSupportsNativeOpenAIGrammarTools(modelID string, entry map[string]interface{}) bool {
+	if modelID == "" || registry.IsImageGenerationModel(modelID) {
+		return false
+	}
+	lowerID := strings.ToLower(modelID)
+	for _, marker := range []string{"image", "audio", "realtime", "tts", "transcribe", "whisper", "embedding"} {
+		if strings.Contains(lowerID, marker) {
+			return false
+		}
+	}
+	if inMods, ok := entry["input_modalities"].([]string); ok && len(inMods) > 0 && !modalitiesIncludeText(inMods) {
+		return false
+	}
+	if outMods, ok := entry["output_modalities"].([]string); ok && len(outMods) > 0 && !modalitiesIncludeText(outMods) {
+		return false
+	}
+	reg := registry.GetGlobalRegistry()
+	if reg != nil {
+		if providers := reg.GetModelProviders(modelID); len(providers) > 0 {
+			for _, p := range providers {
+				if !strings.EqualFold(strings.TrimSpace(p), "codex") {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	ownedBy, _ := entry["owned_by"].(string)
+	typ, _ := entry["type"].(string)
+	return strings.EqualFold(strings.TrimSpace(ownedBy), "codex") || strings.EqualFold(strings.TrimSpace(typ), "codex")
+}
+
+func modalitiesIncludeText(modalities []string) bool {
+	for _, m := range modalities {
+		if strings.EqualFold(strings.TrimSpace(m), "text") {
+			return true
+		}
+	}
+	return false
 }

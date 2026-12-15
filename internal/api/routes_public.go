@@ -52,6 +52,7 @@ func (s *Server) setupRoutes() {
 		group.POST("/responses", openaiResponsesHandlers.Responses)
 		group.POST("/responses/compact", openaiResponsesHandlers.Compact)
 		group.POST("/alpha/search", openaiResponsesHandlers.AlphaSearch)
+		group.POST("/systemone", s.handleTypeSafeSystemOne)
 	}
 	registerV1BetaRoutes := func(group *gin.RouterGroup) {
 		group.GET("/models", geminiHandlers.GeminiModels)
@@ -146,6 +147,7 @@ func (s *Server) setupRoutes() {
 				"POST /v1/completions",
 				"POST /v1/images/generations",
 				"POST /v1/videos/generations",
+				"POST /v1/systemone",
 				"GET /v1/models",
 			},
 		})

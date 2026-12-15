@@ -35,6 +35,7 @@ type PayloadModelRule = internalconfig.PayloadModelRule
 
 type GeminiKey = internalconfig.GeminiKey
 type CodexKey = internalconfig.CodexKey
+type XAIKey = internalconfig.XAIKey
 type ClaudeKey = internalconfig.ClaudeKey
 type BedrockKey = internalconfig.BedrockKey
 type BedrockModel = internalconfig.BedrockModel
@@ -48,6 +49,11 @@ type CommandCodeKey = internalconfig.CommandCodeKey
 type CommandCodeModel = internalconfig.CommandCodeModel
 type MetaKey = internalconfig.MetaKey
 type MetaModel = internalconfig.MetaModel
+type Sub2APIModel = internalconfig.Sub2APIModel
+type ZhipuKey = internalconfig.ZhipuKey
+type DeepSeekKey = internalconfig.DeepSeekKey
+type MiniMaxKey = internalconfig.MiniMaxKey
+type TypeSafeKey = internalconfig.TypeSafeKey
 type VertexCompatKey = internalconfig.VertexCompatKey
 type VertexCompatModel = internalconfig.VertexCompatModel
 type OpenAICompatibility = internalconfig.OpenAICompatibility
@@ -63,6 +69,11 @@ const (
 	DefaultOllamaCloudBaseURL    = internalconfig.DefaultOllamaCloudBaseURL
 	DefaultCommandCodeBaseURL    = internalconfig.DefaultCommandCodeBaseURL
 	DefaultMetaBaseURL           = internalconfig.DefaultMetaBaseURL
+	DefaultXAIBaseURL            = internalconfig.DefaultXAIBaseURL
+	DefaultZhipuBaseURL          = internalconfig.DefaultZhipuBaseURL
+	DefaultDeepSeekBaseURL       = internalconfig.DefaultDeepSeekBaseURL
+	DefaultMiniMaxBaseURL        = internalconfig.DefaultMiniMaxBaseURL
+	DefaultTypeSafeBaseURL       = internalconfig.DefaultTypeSafeBaseURL
 	DefaultPprofAddr             = internalconfig.DefaultPprofAddr
 
 	DistributionWeighted     = internalconfig.DistributionWeighted

@@ -135,7 +135,7 @@ func (e *OpenCodeGoExecutor) Execute(ctx context.Context, auth *cliproxyauth.Aut
 	if len(cleaned) != len(req.Payload) {
 		log.Warnf("opencode: stripped orphaned tool_calls")
 	}
-	req.Payload = cleaned
+	req.Payload = normalizeStrictChatDeveloperRoles(cleaned, openCodeGoProvider, req.Model)
 	var resp cliproxyexecutor.Response
 	var err error
 	if opencodeGoUsesMessages(req.Model) {
@@ -213,7 +213,7 @@ func (e *OpenCodeGoExecutor) ExecuteStream(ctx context.Context, auth *cliproxyau
 	if len(cleaned) != len(req.Payload) {
 		log.Warnf("opencode: stripped orphaned tool_calls")
 	}
-	req.Payload = cleaned
+	req.Payload = normalizeStrictChatDeveloperRoles(cleaned, openCodeGoProvider, req.Model)
 	var result *cliproxyexecutor.StreamResult
 	var err error
 	if opencodeGoUsesMessages(req.Model) {

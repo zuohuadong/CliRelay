@@ -6,9 +6,50 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	kimiauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/kimi"
+	xaiprovider "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/xai"
 	oauthsession "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/session"
 	log "github.com/sirupsen/logrus"
 )
+
+func (h *Handler) RequestKimiAIToken(c *gin.Context) {
+	h.requestKimiTokenWithDomain(c, kimiauth.KimiAIDomain)
+}
+
+func (h *Handler) RequestXAIDeviceToken(c *gin.Context) {
+	ctx := detachedAuthContext(c)
+	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
+	_, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
+
+	result, err := xaiprovider.StartDeviceLogin(ctx, xaiprovider.DeviceLoginOptions{
+		Config:     h.cfg,
+		ProxyURL:   proxyURL,
+		UsingAPI:   queryBool(c, "using_api"),
+		SaveRecord: saveRecord,
+		Sessions: xaiprovider.SessionCallbacks{
+			Register:         registerSession,
+			SetError:         SetOAuthSessionError,
+			Complete:         CompleteOAuthSession,
+			CompleteProvider: completeProvider,
+		},
+	})
+	if err != nil {
+		log.WithError(err).Error("failed to start xai device oauth flow")
+		c.JSON(http.StatusInternalServerError, oauthStartFailure("failed to start xai device authorization", err))
+		return
+	}
+	c.JSON(http.StatusOK, oauthStartPayload(
+		oauthFlowDevice,
+		result.AuthURL,
+		result.State,
+		deviceLoginExpiry(time.Now(), result.ExpiresIn),
+		deviceLoginExtra(result.UserCode, result.VerificationURI, result.ExpiresIn),
+	))
+}
 
 func (h *Handler) RequestMetaToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)

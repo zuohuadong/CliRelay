@@ -47,7 +47,9 @@ func (h *Handler) GetConfig(c *gin.Context) {
 		Routing:              runtimeCfg.Routing,
 		ProxyPool:            runtimeCfg.ProxyPool,
 		GeminiKey:            runtimeCfg.GeminiKey,
+		InteractionsKey:      runtimeCfg.InteractionsKey,
 		CodexKey:             runtimeCfg.CodexKey,
+		XAIKey:               runtimeCfg.XAIKey,
 		ClaudeKey:            runtimeCfg.ClaudeKey,
 		BedrockKey:           runtimeCfg.BedrockKey,
 		OpenCodeGoKey:        runtimeCfg.OpenCodeGoKey,
@@ -55,6 +57,10 @@ func (h *Handler) GetConfig(c *gin.Context) {
 		OllamaCloudKey:       runtimeCfg.OllamaCloudKey,
 		CommandCodeKey:       runtimeCfg.CommandCodeKey,
 		MetaKey:              runtimeCfg.MetaKey,
+		ZhipuKey:             runtimeCfg.ZhipuKey,
+		DeepSeekKey:          runtimeCfg.DeepSeekKey,
+		MiniMaxKey:           runtimeCfg.MiniMaxKey,
+		TypeSafeKey:          runtimeCfg.TypeSafeKey,
 		OpenAICompatibility:  runtimeCfg.OpenAICompatibility,
 		VertexCompatAPIKey:   runtimeCfg.VertexCompatAPIKey,
 		ClaudeHeaderDefaults: runtimeCfg.ClaudeHeaderDefaults,
@@ -162,101 +168,7 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	}
 
 	// ── Provider channels ──────────────────────────────────────────────────
-
-	// Mask Gemini API keys, names, URLs, and models
-	for i := range copy.GeminiKey {
-		copy.GeminiKey[i].APIKey = maskKey(copy.GeminiKey[i].APIKey)
-		copy.GeminiKey[i].Name = maskName(copy.GeminiKey[i].Name)
-		copy.GeminiKey[i].BaseURL = maskBaseURL(copy.GeminiKey[i].BaseURL)
-		copy.GeminiKey[i].ProxyURL = maskBaseURL(copy.GeminiKey[i].ProxyURL)
-		copy.GeminiKey[i].Models = nil
-		copy.GeminiKey[i].ExcludedModels = nil
-	}
-
-	// Mask Claude API keys, names, URLs, and models
-	for i := range copy.ClaudeKey {
-		copy.ClaudeKey[i].APIKey = maskKey(copy.ClaudeKey[i].APIKey)
-		copy.ClaudeKey[i].Name = maskName(copy.ClaudeKey[i].Name)
-		copy.ClaudeKey[i].BaseURL = maskBaseURL(copy.ClaudeKey[i].BaseURL)
-		copy.ClaudeKey[i].ProxyURL = maskBaseURL(copy.ClaudeKey[i].ProxyURL)
-		copy.ClaudeKey[i].Models = nil
-		copy.ClaudeKey[i].ExcludedModels = nil
-	}
-
-	// Mask Codex API keys, names, URLs, and models
-	for i := range copy.CodexKey {
-		copy.CodexKey[i].APIKey = maskKey(copy.CodexKey[i].APIKey)
-		copy.CodexKey[i].Name = maskName(copy.CodexKey[i].Name)
-		copy.CodexKey[i].BaseURL = maskBaseURL(copy.CodexKey[i].BaseURL)
-		copy.CodexKey[i].ProxyURL = maskBaseURL(copy.CodexKey[i].ProxyURL)
-		copy.CodexKey[i].Models = nil
-		copy.CodexKey[i].ExcludedModels = nil
-	}
-
-	// Mask OpenCode Go API keys, names, proxy URLs, and exclusions
-	for i := range copy.OpenCodeGoKey {
-		copy.OpenCodeGoKey[i].APIKey = maskKey(copy.OpenCodeGoKey[i].APIKey)
-		copy.OpenCodeGoKey[i].Name = maskName(copy.OpenCodeGoKey[i].Name)
-		copy.OpenCodeGoKey[i].ProxyURL = maskBaseURL(copy.OpenCodeGoKey[i].ProxyURL)
-		copy.OpenCodeGoKey[i].ExcludedModels = nil
-	}
-
-	// Mask Cline API keys, names, URLs, and exclusions
-	for i := range copy.ClineKey {
-		copy.ClineKey[i].APIKey = maskKey(copy.ClineKey[i].APIKey)
-		copy.ClineKey[i].Name = maskName(copy.ClineKey[i].Name)
-		copy.ClineKey[i].BaseURL = maskBaseURL(copy.ClineKey[i].BaseURL)
-		copy.ClineKey[i].ProxyURL = maskBaseURL(copy.ClineKey[i].ProxyURL)
-		copy.ClineKey[i].AuthCookie = maskKey(copy.ClineKey[i].AuthCookie)
-		copy.ClineKey[i].ExcludedModels = nil
-	}
-
-	// Mask Ollama Cloud API keys, names, URLs, and exclusions
-	for i := range copy.OllamaCloudKey {
-		copy.OllamaCloudKey[i].APIKey = maskKey(copy.OllamaCloudKey[i].APIKey)
-		copy.OllamaCloudKey[i].Name = maskName(copy.OllamaCloudKey[i].Name)
-		copy.OllamaCloudKey[i].BaseURL = maskBaseURL(copy.OllamaCloudKey[i].BaseURL)
-		copy.OllamaCloudKey[i].ProxyURL = maskBaseURL(copy.OllamaCloudKey[i].ProxyURL)
-		copy.OllamaCloudKey[i].AuthCookie = maskKey(copy.OllamaCloudKey[i].AuthCookie)
-		copy.OllamaCloudKey[i].ExcludedModels = nil
-	}
-
-	// Mask Command Code API keys, names, URLs, and exclusions
-	for i := range copy.CommandCodeKey {
-		copy.CommandCodeKey[i].APIKey = maskKey(copy.CommandCodeKey[i].APIKey)
-		copy.CommandCodeKey[i].Name = maskName(copy.CommandCodeKey[i].Name)
-		copy.CommandCodeKey[i].BaseURL = maskBaseURL(copy.CommandCodeKey[i].BaseURL)
-		copy.CommandCodeKey[i].ProxyURL = maskBaseURL(copy.CommandCodeKey[i].ProxyURL)
-		copy.CommandCodeKey[i].ExcludedModels = nil
-	}
-
-	// Mask Meta API keys, names, URLs, and exclusions
-	for i := range copy.MetaKey {
-		copy.MetaKey[i].APIKey = maskKey(copy.MetaKey[i].APIKey)
-		copy.MetaKey[i].Name = maskName(copy.MetaKey[i].Name)
-		copy.MetaKey[i].BaseURL = maskBaseURL(copy.MetaKey[i].BaseURL)
-		copy.MetaKey[i].ProxyURL = maskBaseURL(copy.MetaKey[i].ProxyURL)
-		copy.MetaKey[i].ExcludedModels = nil
-	}
-
-	// Mask OpenAI compatibility API keys, names, URLs, and models
-	for i := range copy.OpenAICompatibility {
-		copy.OpenAICompatibility[i].Name = maskName(copy.OpenAICompatibility[i].Name)
-		copy.OpenAICompatibility[i].BaseURL = maskBaseURL(copy.OpenAICompatibility[i].BaseURL)
-		copy.OpenAICompatibility[i].Models = nil
-		for j := range copy.OpenAICompatibility[i].APIKeyEntries {
-			copy.OpenAICompatibility[i].APIKeyEntries[j].APIKey = maskKey(copy.OpenAICompatibility[i].APIKeyEntries[j].APIKey)
-			copy.OpenAICompatibility[i].APIKeyEntries[j].ProxyURL = maskBaseURL(copy.OpenAICompatibility[i].APIKeyEntries[j].ProxyURL)
-		}
-	}
-
-	// Mask Vertex API keys, URLs, and models
-	for i := range copy.VertexCompatAPIKey {
-		copy.VertexCompatAPIKey[i].APIKey = maskKey(copy.VertexCompatAPIKey[i].APIKey)
-		copy.VertexCompatAPIKey[i].BaseURL = maskBaseURL(copy.VertexCompatAPIKey[i].BaseURL)
-		copy.VertexCompatAPIKey[i].ProxyURL = maskBaseURL(copy.VertexCompatAPIKey[i].ProxyURL)
-		copy.VertexCompatAPIKey[i].Models = nil
-	}
+	maskProviderChannelsForAPI(&copy)
 
 	// ── Amp module ──────────────────────────────────────────────────────────
 

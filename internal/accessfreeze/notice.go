@@ -19,12 +19,11 @@ var providerNames = map[string]string{
 	"commandcode":  "Command Code",
 	"gemini":       "Gemini",
 	"gemini-cli":   "Gemini CLI",
-	"iflow":        "iFlow",
 	"kimi":         "Kimi",
+	"kimi-ai":      "Kimi.ai",
 	"minimax":      "MiniMax",
 	"ollama-cloud": "Ollama Cloud",
 	"opencode-go":  "OpenCode Go",
-	"qwen":         "Qwen",
 	"vertex":       "Vertex AI",
 	"xai":          "xAI",
 }

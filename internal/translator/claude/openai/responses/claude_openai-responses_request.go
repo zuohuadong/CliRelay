@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/translator/common"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -473,14 +474,20 @@ func ConvertOpenAIResponsesRequestToClaude(modelName string, inputRawJSON []byte
 			if n := tool.Get("name"); n.Exists() {
 				tJSON, _ = sjson.Set(tJSON, "name", n.String())
 			}
-			if d := tool.Get("description"); d.Exists() {
-				tJSON, _ = sjson.Set(tJSON, "description", d.String())
-			}
-
-			if params := tool.Get("parameters"); params.Exists() {
-				tJSON, _ = sjson.SetRaw(tJSON, "input_schema", params.Raw)
-			} else if params = tool.Get("parametersJsonSchema"); params.Exists() {
-				tJSON, _ = sjson.SetRaw(tJSON, "input_schema", params.Raw)
+			if tool.Get("type").String() == "custom" {
+				if desc := util.ResponsesCustomToolDescription(tool); desc != "" {
+					tJSON, _ = sjson.Set(tJSON, "description", desc)
+				}
+				tJSON, _ = sjson.SetRaw(tJSON, "input_schema", util.ResponsesCustomToolInputSchema)
+			} else {
+				if d := tool.Get("description"); d.Exists() {
+					tJSON, _ = sjson.Set(tJSON, "description", d.String())
+				}
+				if params := tool.Get("parameters"); params.Exists() {
+					tJSON, _ = sjson.SetRaw(tJSON, "input_schema", params.Raw)
+				} else if params = tool.Get("parametersJsonSchema"); params.Exists() {
+					tJSON, _ = sjson.SetRaw(tJSON, "input_schema", params.Raw)
+				}
 			}
 
 			toolsJSON, _ = sjson.SetRaw(toolsJSON, "-1", tJSON)

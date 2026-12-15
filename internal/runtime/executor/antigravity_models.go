@@ -256,6 +256,7 @@ func DiscoverAntigravityModels(ctx context.Context, auth *cliproxyauth.Auth, cfg
 			log.Debug("antigravity executor: fetched empty model list; retaining cached primary model list")
 			return nil, errAntigravityModelsEmpty
 		}
+		models = SynthesizeAntigravityBareGeminiFamilyModels(models)
 		storeAntigravityPrimaryModels(models)
 		return models, nil
 	}

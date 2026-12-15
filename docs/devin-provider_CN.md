@@ -54,6 +54,12 @@ PKCE verifier 换码。
 `enabled=false` 的行剔除（`dropModelConfigDisabledModels`），新增的行照旧合并进来。
 所以「只留能用的模型」是面板上的操作，不用改配置文件。
 
+剔除按**模型 ID**匹配，不按 `owned_by`：请求路径本来就把关闭的 ID 对所有通道拒绝
+（`modelconfigsettings.IsDisabled`），所以行的归属是 OpenRouter 同步写入的
+`anthropic` / `openai` / `opencode` 也一样生效。此前按 owner 匹配时，devin 目录里
+转售的 Claude / GPT / Gemini 模型行归属在上游厂商名下，开关关掉后模型仍在注册表里、
+面板里看起来一直没关掉。
+
 这一点在本项目里尤其重要：Devin 的目录是固定表，而**能用哪些模型取决于账号套餐**。
 实测 Free 账号下 60 个 id 里只有 `swe-2-flash` 能出字，其余返回
 `not_found / This model is no longer available for your account`（HTTP 200，错误放在

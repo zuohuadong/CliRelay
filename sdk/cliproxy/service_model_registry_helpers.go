@@ -283,38 +283,22 @@ func appendOAuthProviderModelConfigs(
 // model library. appendOAuthProviderModelConfigs can only add: a model that came
 // from the static catalog stays routable even when its row says enabled=false,
 // which made the panel's switch a no-op for catalog-backed providers.
-func dropModelConfigDisabledModels(
-	models []*ModelInfo,
-	provider string,
-	rows []oauthProviderModelConfigRow,
-	mappedOwners []string,
-) []*ModelInfo {
+//
+// Rows are matched by model id alone, not by owned_by: the request path hides a
+// switched-off id for every channel (modelconfigsettings.IsDisabled), so a row
+// whose owner is the upstream vendor still applies to every channel serving
+// that id. Devin is where the difference shows — its catalog resells Claude,
+// GPT and Gemini ids whose library rows OpenRouter created under
+// "anthropic"/"openai"/"opencode", and an owner-filtered match left those
+// models registered and listed as enabled whatever the switch said.
+func dropModelConfigDisabledModels(models []*ModelInfo, rows []oauthProviderModelConfigRow) []*ModelInfo {
 	if len(models) == 0 || len(rows) == 0 {
-		return models
-	}
-	provider = strings.ToLower(strings.TrimSpace(provider))
-	if provider == "" {
-		return models
-	}
-	owners := modelConfigOwnerAliases(provider)
-	for _, owner := range mappedOwners {
-		if key := normalizeModelConfigOwner(owner); key != "" {
-			if owners == nil {
-				owners = make(map[string]struct{})
-			}
-			owners[key] = struct{}{}
-		}
-	}
-	if len(owners) == 0 {
 		return models
 	}
 	disabled := make(map[string]struct{}, len(rows))
 	for _, row := range rows {
 		modelID := strings.ToLower(strings.TrimSpace(row.ModelID))
 		if modelID == "" || row.Enabled {
-			continue
-		}
-		if _, ok := owners[normalizeModelConfigOwner(row.OwnedBy)]; !ok {
 			continue
 		}
 		disabled[modelID] = struct{}{}

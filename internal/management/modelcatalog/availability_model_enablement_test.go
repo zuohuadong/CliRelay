@@ -176,3 +176,34 @@ func TestConfiguredAvailabilityKeepsDisabledModelsForTheOperator(t *testing.T) {
 		t.Fatalf("enabled model %q lost its portal visibility", enabledModel)
 	}
 }
+
+// Registration drops a switched-off catalog model from the registry
+// (dropModelConfigDisabledModels), so the availability loop cannot see it any
+// more. The operator still needs the row: it carries the switch that turns the
+// model back on.
+func TestConfiguredAvailabilityListsDisabledModelsDroppedFromTheRegistry(t *testing.T) {
+	initModelCatalogTestDB(t)
+
+	const modelID = "devin-catalog-disabled-not-registered"
+	seedEnablement(t, modelID, false)
+
+	service := New(&config.Config{}, nil)
+	data, ok := service.ConfiguredAvailability("", "")["data"].([]map[string]any)
+	if !ok {
+		t.Fatal("configured availability returned no data slice")
+	}
+
+	var found map[string]any
+	for _, item := range data {
+		if item["id"] == modelID {
+			found = item
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("disabled model %q is missing from the operator catalog; ids=%v", modelID, modelIDsOf(data))
+	}
+	if found["enabled"] != false {
+		t.Fatalf("disabled model entry enabled = %#v, want false", found["enabled"])
+	}
+}

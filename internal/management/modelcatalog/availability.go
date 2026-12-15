@@ -2,6 +2,7 @@ package modelcatalog
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 
@@ -146,6 +147,8 @@ func (s *Service) ConfiguredAvailability(allowedChannelsRaw, allowedGroupsRaw st
 		data = append(data, entry)
 	}
 
+	data = appendDisabledLibraryModels(data, configByID, ownerClosed)
+
 	return map[string]any{
 		"object":             "list",
 		"scoped":             s.authManager != nil || usesMappedOwners,
@@ -153,6 +156,70 @@ func (s *Service) ConfiguredAvailability(allowedChannelsRaw, allowedGroupsRaw st
 		"active_metadata":    activeMetadata,
 		"uses_mapped_owners": usesMappedOwners,
 	}
+}
+
+// appendDisabledLibraryModels keeps a switched-off model in the operator's
+// catalog even after registration stopped advertising it.
+//
+// A disabled model that came from a provider's static catalog is dropped from
+// the registry (dropModelConfigDisabledModels), so the loop above never sees it.
+// Without this row the model disappeared from the model page on the first
+// refresh and its enable switch with it — the operator could turn it off but
+// never back on. The row is only added when the tenant's own library already
+// carries enabled=false, and owner-closed rows stay hidden from business tenants
+// because they cannot switch those on anyway.
+func appendDisabledLibraryModels(
+	data []map[string]any,
+	configByID map[string]usage.ModelConfigRow,
+	ownerClosed map[string]struct{},
+) []map[string]any {
+	if len(configByID) == 0 {
+		return data
+	}
+	seen := make(map[string]struct{}, len(data))
+	for _, item := range data {
+		if id, _ := item["id"].(string); strings.TrimSpace(id) != "" {
+			seen[strings.ToLower(strings.TrimSpace(id))] = struct{}{}
+		}
+	}
+	ids := make([]string, 0, len(configByID))
+	for id, row := range configByID {
+		if row.Enabled {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		if _, off := ownerClosed[id]; off {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		row := configByID[id]
+		entry := map[string]any{
+			"id":      row.ModelID,
+			"object":  "model",
+			"source":  "library",
+			"enabled": false,
+		}
+		if row.OwnedBy != "" {
+			entry["owned_by"] = row.OwnedBy
+		}
+		if row.DisplayName != "" {
+			entry["display_name"] = row.DisplayName
+		}
+		if row.Description != "" {
+			entry["description"] = row.Description
+		}
+		if row.Source != "" {
+			entry["metadata_source"] = row.Source
+		}
+		entry["pricing"] = modelPricingPayload(row)
+		data = append(data, entry)
+	}
+	return data
 }
 
 func (s *Service) Models(allowedChannelsRaw, allowedGroupsRaw string, opts ...AvailabilityFilterOptions) map[string]any {

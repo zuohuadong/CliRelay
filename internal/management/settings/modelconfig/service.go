@@ -360,7 +360,11 @@ func filterRowsByScope(rows []usage.ModelConfigRow, scope string) []usage.ModelC
 				filtered = append(filtered, row)
 			}
 		default:
-			if source == "user" || (source == "seed" && availableIDs[row.ModelID]) {
+			// A switched-off row stays in the operator's list so the console can
+			// offer the switch that turns it back on; registration no longer
+			// advertises such a model, so it cannot be found through availability
+			// alone (its source may be a vendor sync row rather than "user").
+			if source == "user" || !row.Enabled || (source == "seed" && availableIDs[row.ModelID]) {
 				filtered = append(filtered, row)
 			}
 		}

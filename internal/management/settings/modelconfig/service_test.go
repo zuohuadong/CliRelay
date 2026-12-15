@@ -196,3 +196,35 @@ func TestListOwnerPresetsWithCounts(t *testing.T) {
 		t.Fatalf("counts[acme-ai] = %d, want 2", counts["acme-ai"])
 	}
 }
+
+// The console's default model tab reads scope=active. A row disabled by a
+// vendor sync (source=openrouter) or the library (source=seed) used to be
+// filtered out of that scope, so after a switch-off the row was gone from the
+// page and could not be switched back on.
+func TestActiveScopeKeepsDisabledRowsForTheConsoleSwitch(t *testing.T) {
+	initModelConfigServiceTestDB(t)
+
+	for _, row := range []usage.ModelConfigRow{
+		{ModelID: "vendor-disabled", OwnedBy: "anthropic", Enabled: false, Source: "openrouter"},
+		{ModelID: "library-disabled", OwnedBy: "devin", Enabled: false, Source: "seed"},
+		{ModelID: "vendor-enabled", OwnedBy: "anthropic", Enabled: true, Source: "openrouter"},
+	} {
+		if err := usage.UpsertModelConfig(row); err != nil {
+			t.Fatalf("UpsertModelConfig(%s) error = %v", row.ModelID, err)
+		}
+	}
+
+	ids := make(map[string]bool, 3)
+	for _, row := range ListConfigsForTenant("", "active") {
+		ids[row.ModelID] = row.Enabled
+	}
+	for _, want := range []string{"vendor-disabled", "library-disabled"} {
+		enabled, present := ids[want]
+		if !present {
+			t.Fatalf("disabled row %q is missing from scope=active; rows=%v", want, ids)
+		}
+		if enabled {
+			t.Fatalf("row %q came back enabled", want)
+		}
+	}
+}

@@ -363,13 +363,13 @@ func AppendDisabledModelEntries(tenantID, provider string, entries []map[string]
 	if len(rows) == 0 {
 		return entries
 	}
-	catalog := make(map[string]struct{})
+	catalog := make(map[string]*registry.ModelInfo)
 	for _, model := range registry.GetStaticModelDefinitionsByChannel(provider) {
 		if model == nil {
 			continue
 		}
 		if id := strings.ToLower(strings.TrimSpace(model.ID)); id != "" {
-			catalog[id] = struct{}{}
+			catalog[id] = model
 		}
 	}
 	owners := panelOwnerAliases(provider)
@@ -400,9 +400,17 @@ func AppendDisabledModelEntries(tenantID, provider string, entries []map[string]
 			continue
 		}
 		seen[id] = struct{}{}
+		// Group the entry under the provider's own owner, as the registered
+		// entries are. Vendor-owned library rows (OpenRouter sync) would
+		// otherwise split a Devin account's model list into anthropic/openai/
+		// opencode groups alongside its devin group.
+		ownedBy := row.OwnedBy
+		if model, ok := catalog[id]; ok && strings.TrimSpace(model.OwnedBy) != "" {
+			ownedBy = model.OwnedBy
+		}
 		entry := map[string]any{"id": row.ModelID, "enabled": false}
-		if row.OwnedBy != "" {
-			entry["owned_by"] = row.OwnedBy
+		if ownedBy != "" {
+			entry["owned_by"] = ownedBy
 		}
 		if row.DisplayName != "" {
 			entry["display_name"] = row.DisplayName

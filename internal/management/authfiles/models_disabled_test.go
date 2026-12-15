@@ -38,8 +38,13 @@ func TestAppendDisabledModelEntriesKeepsCatalogModels(t *testing.T) {
 			t.Fatalf("duplicate entry for %q", id)
 		}
 		seen[id] = true
-		if id == "claude-opus-5-5" && entry["enabled"] != false {
-			t.Fatalf("disabled entry enabled = %#v, want false", entry["enabled"])
+		if id == "claude-opus-5-5" {
+			if entry["enabled"] != false {
+				t.Fatalf("disabled entry enabled = %#v, want false", entry["enabled"])
+			}
+			if entry["owned_by"] != "devin" {
+				t.Fatalf("disabled entry owned_by = %#v, want the provider's owner devin", entry["owned_by"])
+			}
 		}
 	}
 	if !seen["claude-opus-5-5"] {

@@ -89,6 +89,9 @@ func (h *Handler) GetAuthFileModels(c *gin.Context) {
 		name,
 		refresh,
 	)
+	if auth := managementauthfiles.FindAuthForTenant(h.authManager, tenantID, name); auth != nil {
+		models = managementauthfiles.AppendDisabledModelEntries(tenantID, auth.Provider, models)
+	}
 	c.JSON(200, gin.H{"models": models, "source": source})
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/modeldiscovery"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/runtime/executor"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	sdkmodelcatalog "github.com/router-for-me/CLIProxyAPI/v6/sdk/modelcatalog"
 )
@@ -343,4 +344,101 @@ func modelEntriesFromRegistry(models []*registry.ModelInfo) []map[string]any {
 		result = append(result, entry)
 	}
 	return result
+}
+
+// AppendDisabledModelEntries keeps the models a tenant switched off in the
+// per-auth model list that the admin panel builds its availability scope from.
+//
+// Registration drops a disabled catalog model from the registry, so this
+// endpoint stopped returning it and the panel removed the row — including the
+// switch that turns the model back on. Rows are kept when the provider's static
+// catalog serves the id or the row's owner aliases the provider, and never for
+// models the account owner closed (a business tenant cannot re-enable those).
+func AppendDisabledModelEntries(tenantID, provider string, entries []map[string]any) []map[string]any {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return entries
+	}
+	rows := usage.ListModelConfigsForTenant(tenantID)
+	if len(rows) == 0 {
+		return entries
+	}
+	catalog := make(map[string]struct{})
+	for _, model := range registry.GetStaticModelDefinitionsByChannel(provider) {
+		if model == nil {
+			continue
+		}
+		if id := strings.ToLower(strings.TrimSpace(model.ID)); id != "" {
+			catalog[id] = struct{}{}
+		}
+	}
+	owners := panelOwnerAliases(provider)
+	closed := usage.OwnerClosedModelIDs(tenantID)
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if id, _ := entry["id"].(string); strings.TrimSpace(id) != "" {
+			seen[strings.ToLower(strings.TrimSpace(id))] = struct{}{}
+		}
+	}
+	for _, row := range rows {
+		if row.Enabled {
+			continue
+		}
+		id := strings.ToLower(strings.TrimSpace(row.ModelID))
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		if _, off := closed[id]; off {
+			continue
+		}
+		_, inCatalog := catalog[id]
+		_, ownerMatch := owners[normalizePanelOwner(row.OwnedBy)]
+		if !inCatalog && !ownerMatch {
+			continue
+		}
+		seen[id] = struct{}{}
+		entry := map[string]any{"id": row.ModelID, "enabled": false}
+		if row.OwnedBy != "" {
+			entry["owned_by"] = row.OwnedBy
+		}
+		if row.DisplayName != "" {
+			entry["display_name"] = row.DisplayName
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func panelOwnerAliases(provider string) map[string]struct{} {
+	values := []string{provider}
+	switch provider {
+	case "claude":
+		values = append(values, "anthropic", "claude-code")
+	case "gemini", "gemini-cli", "vertex":
+		values = append(values, "google")
+	case "kimi":
+		values = append(values, "moonshot", "moonshotai")
+	case "opencode-go":
+		values = append(values, "opencode")
+	case "ollama-cloud":
+		values = append(values, "ollama")
+	case "commandcode":
+		values = append(values, "command-code")
+	case "copilot", "github-copilot":
+		values = append(values, "copilot", "github-copilot")
+	}
+	out := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if key := normalizePanelOwner(value); key != "" {
+			out[key] = struct{}{}
+		}
+	}
+	return out
+}
+
+func normalizePanelOwner(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(value)), "-"))
 }

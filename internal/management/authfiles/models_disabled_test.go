@@ -57,3 +57,21 @@ func TestAppendDisabledModelEntriesKeepsCatalogModels(t *testing.T) {
 		t.Fatal("disabled model from another provider leaked into devin")
 	}
 }
+
+func TestAppendExcludedModelEntriesKeepsExcludedDevinModels(t *testing.T) {
+	entries := AppendExcludedModelEntries("", "devin", []string{"gpt-6-sol"}, []map[string]any{
+		{"id": "swe-2-1", "owned_by": "devin"},
+	})
+	found := false
+	for _, entry := range entries {
+		if entry["id"] == "gpt-6-sol" {
+			found = true
+			if entry["enabled"] != false || entry["excluded"] != true || entry["owned_by"] != "devin" {
+				t.Fatalf("excluded entry = %#v", entry)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("gpt-6-sol missing from entries: %#v", entries)
+	}
+}

@@ -31,6 +31,8 @@ type PatchService struct {
 	Now            time.Time
 	ValidateLabel  func(label, excludeAuthID string) (string, error)
 	RenameChannels func(oldNames []string, newName string) error
+	// GlobalExcludedModels returns the provider-level oauth-excluded-models list.
+	GlobalExcludedModels func(provider string) []string
 }
 
 type internalPatchError struct {
@@ -106,8 +108,9 @@ func (s PatchService) PatchFields(ctx context.Context, patch FieldPatch) error {
 	)
 	_, errUpdate := s.Manager.MutateAuth(ctx, targetAuth, func(auth *coreauth.Auth) (bool, error) {
 		patchResult, errPatch = ApplyFieldPatch(auth, patch, FieldPatchOptions{
-			Now:           s.Now,
-			ValidateLabel: s.ValidateLabel,
+			Now:                  s.Now,
+			ValidateLabel:        s.ValidateLabel,
+			GlobalExcludedModels: s.GlobalExcludedModels,
 		})
 		return errPatch == nil, errPatch
 	})

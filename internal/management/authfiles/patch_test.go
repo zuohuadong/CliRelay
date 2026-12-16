@@ -570,3 +570,43 @@ func stringSliceEqual(value any, want []string) bool {
 	}
 	return true
 }
+
+func TestApplyFieldPatchUpdatesPerAccountExcludedModels(t *testing.T) {
+	auth := &coreauth.Auth{ID: "devin", Provider: "devin", Metadata: map[string]any{}}
+	excluded := []string{" GPT-6-SOL ", "claude-haiku-5-5", "gpt-6-sol"}
+	global := []string{"swe-2-1"}
+	_, err := ApplyFieldPatch(auth, FieldPatch{ExcludedModels: &excluded}, FieldPatchOptions{
+		GlobalExcludedModels: func(provider string) []string {
+			if provider != "devin" {
+				t.Fatalf("provider = %q, want devin", provider)
+			}
+			return global
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyFieldPatch() error = %v", err)
+	}
+	stored, ok := auth.Metadata["excluded_models"].([]string)
+	if !ok {
+		t.Fatalf("metadata excluded_models = %#v", auth.Metadata["excluded_models"])
+	}
+	if strings.Join(stored, ",") != "claude-haiku-5-5,gpt-6-sol" {
+		t.Fatalf("metadata excluded_models = %v", stored)
+	}
+	if got := auth.Attributes["excluded_models"]; got != "claude-haiku-5-5,gpt-6-sol,swe-2-1" {
+		t.Fatalf("attributes excluded_models = %q, want per-account + global merged", got)
+	}
+
+	cleared := []string{}
+	if _, err := ApplyFieldPatch(auth, FieldPatch{ExcludedModels: &cleared}, FieldPatchOptions{
+		GlobalExcludedModels: func(string) []string { return global },
+	}); err != nil {
+		t.Fatalf("ApplyFieldPatch(clear) error = %v", err)
+	}
+	if _, ok := auth.Metadata["excluded_models"]; ok {
+		t.Fatalf("metadata excluded_models not cleared: %#v", auth.Metadata)
+	}
+	if got := auth.Attributes["excluded_models"]; got != "swe-2-1" {
+		t.Fatalf("attributes excluded_models = %q, want only global left", got)
+	}
+}

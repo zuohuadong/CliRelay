@@ -87,6 +87,9 @@ func BuildEntry(auth *coreauth.Auth, opts EntryOptions) map[string]any {
 			entry["account"] = account
 		}
 	}
+	if excluded := AccountExcludedModels(auth); len(excluded) > 0 {
+		entry["excluded_models"] = excluded
+	}
 	tags := BuildTagPayload(auth)
 	entry["default_tags"] = tags.DefaultTags
 	entry["custom_tags"] = tags.CustomTags

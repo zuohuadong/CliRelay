@@ -2,6 +2,7 @@ package authfiles
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	sdkmodelcatalog "github.com/router-for-me/CLIProxyAPI/v6/sdk/modelcatalog"
+	sdkrouting "github.com/router-for-me/CLIProxyAPI/v6/sdk/routing"
 )
 
 type ModelSource interface {
@@ -449,4 +451,121 @@ func panelOwnerAliases(provider string) map[string]struct{} {
 
 func normalizePanelOwner(value string) string {
 	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(value)), "-"))
+}
+
+// AccountExcludedModels returns the per-account excluded-model patterns stored
+// in the auth file metadata (excluded_models / excluded-models), normalized.
+func AccountExcludedModels(auth *coreauth.Auth) []string {
+	if auth == nil || auth.Metadata == nil {
+		return nil
+	}
+	raw, ok := auth.Metadata["excluded_models"]
+	if !ok {
+		raw, ok = auth.Metadata["excluded-models"]
+	}
+	if !ok || raw == nil {
+		return nil
+	}
+	var list []string
+	switch v := raw.(type) {
+	case []string:
+		list = append(list, v...)
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				list = append(list, s)
+			}
+		}
+	default:
+		return nil
+	}
+	return NormalizeExcludedModels(list)
+}
+
+// AppendExcludedModelEntries keeps models excluded for this one account in the
+// auth-file model panel. Registration filters them out of the client's model
+// list, so without this an excluded model would disappear and could not be
+// switched back on from the panel.
+func AppendExcludedModelEntries(tenantID, provider string, excluded []string, entries []map[string]any) []map[string]any {
+	patterns := NormalizeExcludedModels(excluded)
+	if len(patterns) == 0 {
+		return entries
+	}
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	catalog := make(map[string]*registry.ModelInfo)
+	ids := make([]string, 0)
+	for _, model := range registry.GetStaticModelDefinitionsByChannel(provider) {
+		if model == nil {
+			continue
+		}
+		id := strings.ToLower(strings.TrimSpace(model.ID))
+		if id == "" {
+			continue
+		}
+		if _, ok := catalog[id]; !ok {
+			ids = append(ids, id)
+		}
+		catalog[id] = model
+	}
+	sort.Strings(ids)
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if id, _ := entry["id"].(string); strings.TrimSpace(id) != "" {
+			seen[strings.ToLower(strings.TrimSpace(id))] = struct{}{}
+		}
+	}
+	matches := func(id string) bool {
+		value := strings.ToLower(strings.TrimSpace(id))
+		for _, pattern := range patterns {
+			if sdkrouting.MatchWildcard(pattern, value) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, id := range ids {
+		if _, ok := seen[id]; ok || !matches(id) {
+			continue
+		}
+		seen[id] = struct{}{}
+		model := catalog[id]
+		entry := map[string]any{"id": model.ID, "enabled": false, "excluded": true}
+		if model.OwnedBy != "" {
+			entry["owned_by"] = model.OwnedBy
+		}
+		if model.DisplayName != "" {
+			entry["display_name"] = model.DisplayName
+		}
+		entries = append(entries, entry)
+	}
+	rows := usage.ListModelConfigsForTenant(tenantID)
+	owners := panelOwnerAliases(provider)
+	closed := usage.OwnerClosedModelIDs(tenantID)
+	for _, row := range rows {
+		id := strings.ToLower(strings.TrimSpace(row.ModelID))
+		if id == "" || !matches(id) {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		if _, off := closed[id]; off {
+			continue
+		}
+		_, inCatalog := catalog[id]
+		_, ownerMatch := owners[normalizePanelOwner(row.OwnedBy)]
+		if !inCatalog && !ownerMatch {
+			continue
+		}
+		seen[id] = struct{}{}
+		entry := map[string]any{"id": row.ModelID, "enabled": false, "excluded": true}
+		if row.OwnedBy != "" {
+			entry["owned_by"] = row.OwnedBy
+		}
+		if row.DisplayName != "" {
+			entry["display_name"] = row.DisplayName
+		}
+		entries = append(entries, entry)
+	}
+	return entries
 }

@@ -89,10 +89,13 @@ func (h *Handler) GetAuthFileModels(c *gin.Context) {
 		name,
 		refresh,
 	)
+	excluded := []string(nil)
 	if auth := managementauthfiles.FindAuthForTenant(h.authManager, tenantID, name); auth != nil {
+		excluded = managementauthfiles.AccountExcludedModels(auth)
 		models = managementauthfiles.AppendDisabledModelEntries(tenantID, auth.Provider, models)
+		models = managementauthfiles.AppendExcludedModelEntries(tenantID, auth.Provider, excluded, models)
 	}
-	c.JSON(200, gin.H{"models": models, "source": source})
+	c.JSON(200, gin.H{"models": models, "source": source, "excluded_models": excluded})
 }
 
 // List auth files from disk when the auth manager is unavailable.
@@ -355,12 +358,24 @@ func newAuthFilePatchService(h *Handler, c *gin.Context) managementauthfiles.Pat
 			return h.renameChannelReferencesForTenant(tenantID, oldNames, newName)
 		}
 	}
+	var globalExcluded func(provider string) []string
+	if h != nil && h.cfg != nil {
+		cfg := h.cfg
+		globalExcluded = func(provider string) []string {
+			key := strings.ToLower(strings.TrimSpace(provider))
+			if cfg.OAuthExcludedModels == nil {
+				return nil
+			}
+			return cfg.OAuthExcludedModels[key]
+		}
+	}
 	return managementauthfiles.PatchService{
-		Manager:        manager,
-		TenantID:       effectiveTenantID(c),
-		Repository:     repository,
-		ValidateLabel:  validateLabel,
-		RenameChannels: renameChannels,
+		Manager:              manager,
+		TenantID:             effectiveTenantID(c),
+		Repository:           repository,
+		ValidateLabel:        validateLabel,
+		RenameChannels:       renameChannels,
+		GlobalExcludedModels: globalExcluded,
 	}
 }
 

@@ -2,6 +2,7 @@ package authfiles
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -50,11 +51,19 @@ type FieldPatch struct {
 	// account: true or false sets the override, null removes it so the account
 	// follows the global switch again.
 	DisableCooling patchfield.NullableBool `json:"disable_cooling"`
+	// ExcludedModels is this account's own excluded-model list (the file's
+	// excluded_models metadata). It is merged with the provider-level
+	// oauth-excluded-models list at registration time, so a model turned off
+	// here is off for this upstream account only.
+	ExcludedModels *[]string `json:"excluded_models"`
 }
 
 type FieldPatchOptions struct {
 	Now           time.Time
 	ValidateLabel func(label, excludeAuthID string) (string, error)
+	// GlobalExcludedModels returns the provider-level oauth-excluded-models
+	// patterns so the runtime attribute can be kept merged immediately.
+	GlobalExcludedModels func(provider string) []string
 }
 
 type FieldPatchResult struct {
@@ -386,6 +395,10 @@ func ApplyFieldPatch(auth *coreauth.Auth, patch FieldPatch, opts FieldPatchOptio
 		applyDisableCoolingPatch(auth, patch.DisableCooling.Value)
 		changed = true
 	}
+	if patch.ExcludedModels != nil {
+		applyExcludedModelsPatch(auth, *patch.ExcludedModels, opts.GlobalExcludedModels)
+		changed = true
+	}
 	if codexChanged, errCodexPatch := applyCodexV8FieldPatches(auth, patch); errCodexPatch != nil {
 		return result, errCodexPatch
 	} else if codexChanged {
@@ -427,4 +440,54 @@ func ensureMetadata(auth *coreauth.Auth) map[string]any {
 		auth.Metadata = make(map[string]any)
 	}
 	return auth.Metadata
+}
+
+// NormalizeExcludedModels trims, lower-cases, de-duplicates, and sorts excluded
+// model patterns so metadata stays stable and comparisons are case-insensitive.
+func NormalizeExcludedModels(patterns []string) []string {
+	if len(patterns) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(patterns))
+	out := make([]string, 0, len(patterns))
+	for _, pattern := range patterns {
+		trimmed := strings.ToLower(strings.TrimSpace(pattern))
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// applyExcludedModelsPatch stores the per-account excluded list in the auth
+// file metadata and refreshes the merged runtime attribute immediately so the
+// manager Update that follows re-registers this account without waiting for a
+// watcher reload.
+func applyExcludedModelsPatch(auth *coreauth.Auth, patterns []string, globalFn func(provider string) []string) {
+	normalized := NormalizeExcludedModels(patterns)
+	metadata := ensureMetadata(auth)
+	delete(metadata, "excluded-models")
+	if len(normalized) == 0 {
+		delete(metadata, "excluded_models")
+	} else {
+		metadata["excluded_models"] = normalized
+	}
+	attrs := ensureAttributes(auth)
+	merged := append([]string{}, normalized...)
+	if !strings.EqualFold(strings.TrimSpace(attrs["auth_kind"]), "apikey") && globalFn != nil {
+		merged = append(merged, globalFn(auth.Provider)...)
+	}
+	merged = NormalizeExcludedModels(merged)
+	if len(merged) == 0 {
+		delete(attrs, "excluded_models")
+		delete(attrs, "excluded_models_hash")
+		return
+	}
+	attrs["excluded_models"] = strings.Join(merged, ",")
 }

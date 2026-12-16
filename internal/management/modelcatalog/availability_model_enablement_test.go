@@ -215,10 +215,20 @@ func TestConfiguredAvailabilityListsDisabledModelsDroppedFromTheRegistry(t *test
 func TestConfiguredAvailabilityListsEnabledModelsDroppedFromTheRegistry(t *testing.T) {
 	initModelCatalogTestDB(t)
 
-	const modelID = "devin-catalog-enabled-not-registered"
+	const (
+		modelID = "devin-catalog-enabled-not-registered"
+		client  = "devin-excluded-auth"
+	)
 	seedEnablement(t, modelID, true)
+	manager := coreauth.NewManager(nil, nil, nil)
+	if _, err := manager.Register(context.Background(), &coreauth.Auth{
+		ID: client, Provider: "devin", Label: "Devin", Status: coreauth.StatusActive,
+		Metadata: map[string]any{"excluded_models": []string{modelID}},
+	}); err != nil {
+		t.Fatalf("register auth: %v", err)
+	}
 
-	service := New(&config.Config{}, nil)
+	service := New(&config.Config{}, manager)
 	data, ok := service.ConfiguredAvailability("", "")["data"].([]map[string]any)
 	if !ok {
 		t.Fatal("configured availability returned no data slice")

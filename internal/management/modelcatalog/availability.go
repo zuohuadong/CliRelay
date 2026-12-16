@@ -12,6 +12,7 @@ import (
 	internalrouting "github.com/router-for-me/CLIProxyAPI/v6/internal/routing"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	sdkrouting "github.com/router-for-me/CLIProxyAPI/v6/sdk/routing"
 )
 
 // defaultChannelGroupName is the implicit routing pool that every active,
@@ -147,7 +148,7 @@ func (s *Service) ConfiguredAvailability(allowedChannelsRaw, allowedGroupsRaw st
 		data = append(data, entry)
 	}
 
-	data = appendMissingLibraryModels(data, configByID, ownerClosed)
+	data = appendMissingLibraryModels(data, configByID, ownerClosed, s.accountExcludedPatterns(authByID))
 
 	return map[string]any{
 		"object":             "list",
@@ -156,6 +157,28 @@ func (s *Service) ConfiguredAvailability(allowedChannelsRaw, allowedGroupsRaw st
 		"active_metadata":    activeMetadata,
 		"uses_mapped_owners": usesMappedOwners,
 	}
+}
+
+// accountExcludedPatterns collects the tenant's per-account excluded_models
+// lists so the operator catalog can keep models hidden only by those lists.
+func (s *Service) accountExcludedPatterns(authByID map[string]*coreauth.Auth) []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	for _, auth := range authByID {
+		for _, pattern := range managementauthfiles.AccountExcludedModels(auth) {
+			key := strings.ToLower(strings.TrimSpace(pattern))
+			if key == "" {
+				continue
+			}
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // appendMissingLibraryModels keeps every tenant library model in the operator's
@@ -172,6 +195,7 @@ func appendMissingLibraryModels(
 	data []map[string]any,
 	configByID map[string]usage.ModelConfigRow,
 	ownerClosed map[string]struct{},
+	excludedPatterns []string,
 ) []map[string]any {
 	if len(configByID) == 0 {
 		return data
@@ -182,12 +206,27 @@ func appendMissingLibraryModels(
 			seen[strings.ToLower(strings.TrimSpace(id))] = struct{}{}
 		}
 	}
+	isAccountExcluded := func(id string) bool {
+		for _, pattern := range excludedPatterns {
+			if sdkrouting.MatchWildcard(pattern, id) {
+				return true
+			}
+		}
+		return false
+	}
 	ids := make([]string, 0, len(configByID))
-	for id := range configByID {
+	for id, row := range configByID {
 		if _, ok := seen[id]; ok {
 			continue
 		}
 		if _, off := ownerClosed[id]; off {
+			continue
+		}
+		// Disabled rows are always kept so the operator can switch them back on.
+		// An enabled row is only missing from the registry when every serving
+		// account excludes it (per-account excluded_models); keep that row too so
+		// it does not vanish from the model page.
+		if row.Enabled && !isAccountExcluded(id) {
 			continue
 		}
 		ids = append(ids, id)

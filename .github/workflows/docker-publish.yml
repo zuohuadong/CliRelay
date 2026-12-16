@@ -20,6 +20,8 @@ env:
   # write into the upstream namespace (GHCR answers permission_denied), so the
   # image name must not be hardcoded to one owner.
   IMAGE_NAME: ${{ github.repository_owner }}/clirelay
+  # 该 fork 的面板功能（按账号模型开关等）在 zuohuadong/codeProxy，而不是上游。
+  FRONTEND_REPOSITORY: ${{ vars.CLIRELAY_FRONTEND_REPOSITORY || 'https://github.com/zuohuadong/codeProxy.git' }}
 
 jobs:
   build-and-push:
@@ -51,7 +53,7 @@ jobs:
             VERSION="${REF_NAME}-${BACKEND_SHORT}"
             UI_VERSION_REF="${FRONTEND_REF}"
           fi
-          FRONTEND_COMMIT="$(git ls-remote https://github.com/kittors/codeProxy.git "refs/heads/${FRONTEND_REF}" | awk '{print $1}')"
+          FRONTEND_COMMIT="$(git ls-remote "${FRONTEND_REPOSITORY}" "refs/heads/${FRONTEND_REF}" | awk '{print $1}')"
           if [ -z "${FRONTEND_COMMIT}" ]; then
             echo "Unable to resolve frontend ref: ${FRONTEND_REF}" >&2
             exit 1
@@ -110,6 +112,7 @@ jobs:
             COMMIT=${{ github.sha }}
             BUILD_DATE=${{ steps.build_date.outputs.date }}
             UI_VERSION=${{ env.UI_VERSION }}
+            FRONTEND_REPOSITORY=${{ env.FRONTEND_REPOSITORY }}
             FRONTEND_REF=${{ env.FRONTEND_REF }}
             FRONTEND_COMMIT=${{ env.FRONTEND_COMMIT }}
           cache-from: type=gha

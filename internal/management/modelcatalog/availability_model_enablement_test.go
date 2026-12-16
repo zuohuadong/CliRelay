@@ -207,3 +207,34 @@ func TestConfiguredAvailabilityListsDisabledModelsDroppedFromTheRegistry(t *test
 		t.Fatalf("disabled model entry enabled = %#v, want false", found["enabled"])
 	}
 }
+
+// An enabled library model can be absent from the registry when every serving
+// channel excludes it for that account (Devin's per-account excluded_models).
+// The operator catalog must still list it so the model page keeps its row and
+// switch instead of collapsing to the one seed model.
+func TestConfiguredAvailabilityListsEnabledModelsDroppedFromTheRegistry(t *testing.T) {
+	initModelCatalogTestDB(t)
+
+	const modelID = "devin-catalog-enabled-not-registered"
+	seedEnablement(t, modelID, true)
+
+	service := New(&config.Config{}, nil)
+	data, ok := service.ConfiguredAvailability("", "")["data"].([]map[string]any)
+	if !ok {
+		t.Fatal("configured availability returned no data slice")
+	}
+
+	var found map[string]any
+	for _, item := range data {
+		if item["id"] == modelID {
+			found = item
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("enabled library model %q is missing from the operator catalog; ids=%v", modelID, modelIDsOf(data))
+	}
+	if found["enabled"] != true {
+		t.Fatalf("enabled model entry enabled = %#v, want true", found["enabled"])
+	}
+}

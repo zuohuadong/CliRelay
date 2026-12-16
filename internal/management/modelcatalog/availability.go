@@ -147,7 +147,7 @@ func (s *Service) ConfiguredAvailability(allowedChannelsRaw, allowedGroupsRaw st
 		data = append(data, entry)
 	}
 
-	data = appendDisabledLibraryModels(data, configByID, ownerClosed)
+	data = appendMissingLibraryModels(data, configByID, ownerClosed)
 
 	return map[string]any{
 		"object":             "list",
@@ -158,17 +158,17 @@ func (s *Service) ConfiguredAvailability(allowedChannelsRaw, allowedGroupsRaw st
 	}
 }
 
-// appendDisabledLibraryModels keeps a switched-off model in the operator's
-// catalog even after registration stopped advertising it.
+// appendMissingLibraryModels keeps every tenant library model in the operator's
+// catalog even when no channel currently advertises it.
 //
-// A disabled model that came from a provider's static catalog is dropped from
-// the registry (dropModelConfigDisabledModels), so the loop above never sees it.
-// Without this row the model disappeared from the model page on the first
-// refresh and its enable switch with it — the operator could turn it off but
-// never back on. The row is only added when the tenant's own library already
-// carries enabled=false, and owner-closed rows stay hidden from business tenants
-// because they cannot switch those on anyway.
-func appendDisabledLibraryModels(
+// A disabled catalog model is dropped from the registry
+// (dropModelConfigDisabledModels), and an enabled model can likewise be absent
+// when every channel excludes it (per-account excluded_models). Without these
+// rows the model disappeared from the model page on the first refresh and its
+// switch with it — the operator could turn it off but never back on or see it
+// at all. Owner-closed rows stay hidden from business tenants because they
+// cannot switch those on anyway.
+func appendMissingLibraryModels(
 	data []map[string]any,
 	configByID map[string]usage.ModelConfigRow,
 	ownerClosed map[string]struct{},
@@ -183,10 +183,7 @@ func appendDisabledLibraryModels(
 		}
 	}
 	ids := make([]string, 0, len(configByID))
-	for id, row := range configByID {
-		if row.Enabled {
-			continue
-		}
+	for id := range configByID {
 		if _, ok := seen[id]; ok {
 			continue
 		}
@@ -202,7 +199,7 @@ func appendDisabledLibraryModels(
 			"id":      row.ModelID,
 			"object":  "model",
 			"source":  "library",
-			"enabled": false,
+			"enabled": row.Enabled,
 		}
 		if row.OwnedBy != "" {
 			entry["owned_by"] = row.OwnedBy

@@ -69,6 +69,7 @@ func buildKeyConfigAndPolicyMaps(cfg *sdkconfig.SDKConfig) (map[string]keyConfig
 		}
 	}
 	accounts, _ := usage.ListEndUserQuotasByIDs(endUserIDs)
+	tenantQuotas := loadTenantQuotaLimitsMap()
 	accountExpiries, keyExpiries := billing.ListAllExpiries()
 	for _, stored := range storedRows {
 		profiles := profilesByTenant[strings.TrimSpace(stored.TenantID)]
@@ -108,7 +109,11 @@ func buildKeyConfigAndPolicyMaps(cfg *sdkconfig.SDKConfig) (map[string]keyConfig
 			}
 		}
 		result[trimmed] = kc
-		policies[trimmed] = accessPolicyFor(entry, account)
+		tenantID := strings.TrimSpace(entry.TenantID)
+		if tenantID == "" {
+			tenantID = identity.SystemTenantID
+		}
+		policies[trimmed] = accessPolicyFor(entry, account, tenantQuotas[tenantID])
 	}
 
 	// Fallback: YAML config (for backward compatibility during migration)
@@ -123,7 +128,11 @@ func buildKeyConfigAndPolicyMaps(cfg *sdkconfig.SDKConfig) (map[string]keyConfig
 			continue
 		}
 		result[trimmed] = keyConfigFromRow(row)
-		policies[trimmed] = accessPolicyFor(row, nil)
+		tenantID := strings.TrimSpace(row.TenantID)
+		if tenantID == "" {
+			tenantID = identity.SystemTenantID
+		}
+		policies[trimmed] = accessPolicyFor(row, nil, tenantQuotas[tenantID])
 	}
 	for _, k := range cfg.APIKeys {
 		trimmed := strings.TrimSpace(k)
@@ -138,9 +147,24 @@ func buildKeyConfigAndPolicyMaps(cfg *sdkconfig.SDKConfig) (map[string]keyConfig
 	return result, policies
 }
 
+// loadTenantQuotaLimitsMap reads all tenants' quota matrices for the auth
+// snapshot. A missing database/table means no tenant limits, not an error.
+func loadTenantQuotaLimitsMap() map[string]quota.Matrix {
+	db := usage.RuntimeDB()
+	if db == nil {
+		return nil
+	}
+	limits, err := identity.LoadTenantQuotaLimits(context.Background(), db)
+	if err != nil {
+		return nil
+	}
+	return limits
+}
+
 // accessPolicyFor 算出一把 Key 的生效策略。账号下的 Key：额度分账号与 Key 两层，
 // 规则也分两层，路由来自账号（模板覆盖后）；独立 Key：row 已经叠加过它绑定的模板。
-func accessPolicyFor(row usage.APIKeyRow, account *usage.EndUserQuota) *accesspolicy.Policy {
+// tenantLimits 是该 Key 所属租户的总额度上限，对所有 Key 生效。
+func accessPolicyFor(row usage.APIKeyRow, account *usage.EndUserQuota, tenantLimits quota.Matrix) *accesspolicy.Policy {
 	tenantID := strings.TrimSpace(row.TenantID)
 	if tenantID == "" {
 		tenantID = identity.SystemTenantID
@@ -148,9 +172,10 @@ func accessPolicyFor(row usage.APIKeyRow, account *usage.EndUserQuota) *accesspo
 	period := row.PeriodSpendingLimits
 	period.Day = row.DailySpendingLimit
 	policy := &accesspolicy.Policy{
-		TenantID: tenantID,
-		APIKeyID: strings.TrimSpace(row.ID),
-		KeyRules: row.AccessPolicy.ModelRules,
+		TenantID:     tenantID,
+		APIKeyID:     strings.TrimSpace(row.ID),
+		KeyRules:     row.AccessPolicy.ModelRules,
+		TenantLimits: tenantLimits,
 	}
 	if endUserID := strings.TrimSpace(row.EndUserID); endUserID != "" && account != nil {
 		policy.EndUserID = endUserID

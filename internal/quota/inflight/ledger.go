@@ -91,6 +91,10 @@ func KeyName(apiKeyID string) string { return "key:" + strings.TrimSpace(apiKeyI
 // share. Account ids are unique across tenants.
 func AccountName(endUserID string) string { return "account:" + strings.TrimSpace(endUserID) }
 
+// TenantName names the budgets of one tenant, which all its keys and accounts
+// share.
+func TenantName(tenantID string) string { return "tenant:" + strings.TrimSpace(tenantID) }
+
 // Owner names the budgets a request draws on.
 type Owner struct {
 	// Key names the key's own budgets (see KeyName).
@@ -98,13 +102,20 @@ type Owner struct {
 	// Account names the budgets of the account the key belongs to (see
 	// AccountName); empty for a key without an account.
 	Account string
+	// Tenant names the budgets shared by every request of the tenant (see
+	// TenantName). Empty when the caller did not supply a tenant.
+	Tenant string
 }
 
 func (o Owner) name(scope Scope) string {
-	if scope == ScopeAccount {
+	switch scope {
+	case ScopeTenant:
+		return o.Tenant
+	case ScopeAccount:
 		return o.Account
+	default:
+		return o.Key
 	}
-	return o.Key
 }
 
 // Scope selects which of its owner's budgets a sum is taken over.
@@ -115,6 +126,8 @@ const (
 	ScopeKey Scope = iota
 	// ScopeAccount sums the requests of every key of the same account.
 	ScopeAccount
+	// ScopeTenant sums the requests of every key and account of the tenant.
+	ScopeTenant
 )
 
 type reservationState uint8
@@ -209,7 +222,7 @@ func (l *Ledger) Reserve(requestID string, owner Owner) *Reservation {
 	if l == nil {
 		return nil
 	}
-	owner = Owner{Key: strings.TrimSpace(owner.Key), Account: strings.TrimSpace(owner.Account)}
+	owner = Owner{Key: strings.TrimSpace(owner.Key), Account: strings.TrimSpace(owner.Account), Tenant: strings.TrimSpace(owner.Tenant)}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seq++
@@ -220,7 +233,7 @@ func (l *Ledger) Reserve(requestID string, owner Owner) *Reservation {
 		owner:     owner,
 		amounts:   l.estimateLocked(owner),
 	}
-	for _, name := range []string{owner.Key, owner.Account} {
+	for _, name := range []string{owner.Key, owner.Account, owner.Tenant} {
 		if name == "" {
 			continue
 		}
@@ -239,7 +252,7 @@ func (l *Ledger) Reserve(requestID string, owner Owner) *Reservation {
 
 func (l *Ledger) estimateLocked(owner Owner) Amounts {
 	estimate := Amounts{Requests: 1}
-	for _, name := range []string{owner.Key, owner.Account} {
+	for _, name := range []string{owner.Key, owner.Account, owner.Tenant} {
 		if avg := l.averages[name]; name != "" && avg != nil {
 			estimate.Cost, estimate.Tokens = avg.cost, avg.tokens
 			return estimate
@@ -384,7 +397,7 @@ func (l *Ledger) Settle(requestID string, billed bool, cost float64, tokens int6
 }
 
 func (l *Ledger) observeLocked(owner Owner, cost, tokens float64) {
-	for _, name := range []string{owner.Key, owner.Account} {
+	for _, name := range []string{owner.Key, owner.Account, owner.Tenant} {
 		if name == "" {
 			continue
 		}
@@ -407,7 +420,7 @@ func (l *Ledger) releaseLocked(r *Reservation) {
 		r.timer.Stop()
 		r.timer = nil
 	}
-	for _, name := range []string{r.owner.Key, r.owner.Account} {
+	for _, name := range []string{r.owner.Key, r.owner.Account, r.owner.Tenant} {
 		if held := l.byName[name]; held != nil {
 			delete(held, r.seq)
 			if len(held) == 0 {

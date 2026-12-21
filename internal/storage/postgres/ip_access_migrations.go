@@ -93,6 +93,9 @@ func laterRuntimeMigrations() []Migration {
 		// Credit balance and the provider's own usage menu for the AI-account card.
 		// See aiAccountCreditsSQL.
 		{Version: "202612040001_ai_account_credits", SQL: aiAccountCreditsSQL},
+		// Tenant-wide quota limits displayed and edited on the tenant page. See
+		// tenant_quota_migrations.go.
+		{Version: "202612050001_tenant_quota_limits", SQL: tenantQuotaLimitsSQL},
 	}
 }
 

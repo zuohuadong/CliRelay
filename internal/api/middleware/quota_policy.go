@@ -30,6 +30,9 @@ var (
 	queryKeySnapshotFunc = func(string, string) (quota.UsageSnapshot, error) {
 		return quota.UsageSnapshot{}, errQuotaUsageUnavailable
 	}
+	queryTenantSnapshotFunc = func(string) (quota.UsageSnapshot, error) {
+		return quota.UsageSnapshot{}, errQuotaUsageUnavailable
+	}
 )
 
 // InitQuotaSnapshotFuncs 注入按账号 / Key 读取用量快照的实现（参数为 tenantID 与主体 ID）。
@@ -42,9 +45,17 @@ func InitQuotaSnapshotFuncs(account, key func(tenantID, id string) (quota.UsageS
 	}
 }
 
+// InitTenantQuotaSnapshotFunc 注入按租户读取整租户用量快照的实现。
+func InitTenantQuotaSnapshotFunc(tenant func(tenantID string) (quota.UsageSnapshot, error)) {
+	if tenant != nil {
+		queryTenantSnapshotFunc = tenant
+	}
+}
+
 const (
 	quotaWindowSnapshotAccount = "snapshot_account"
 	quotaWindowSnapshotKey     = "snapshot_key"
+	quotaWindowSnapshotTenant  = "snapshot_tenant"
 )
 
 // policyUsage 为一次准入惰性读取并缓存账号与 Key 的用量快照。它只在单个请求
@@ -53,6 +64,7 @@ type policyUsage struct {
 	policy  *accesspolicy.Policy
 	account *quota.UsageSnapshot
 	key     *quota.UsageSnapshot
+	tenant  *quota.UsageSnapshot
 }
 
 func newPolicyUsage(policy *accesspolicy.Policy) *policyUsage {
@@ -99,9 +111,46 @@ func (u *policyUsage) keySnapshot() (quota.UsageSnapshot, error) {
 	return snapshot, nil
 }
 
+func (u *policyUsage) tenantSnapshot() (quota.UsageSnapshot, error) {
+	if u.tenant != nil {
+		return *u.tenant, nil
+	}
+	p := u.policy
+	snapshot, err := readQuotaUsage(quotaWindowSnapshotTenant, "tenant:"+p.TenantID, "tenant "+p.TenantID, true,
+		func() (quota.UsageSnapshot, error) { return queryTenantSnapshotFunc(p.TenantID) })
+	if err != nil {
+		return quota.UsageSnapshot{}, err
+	}
+	u.tenant = &snapshot
+	return snapshot, nil
+}
+
 // hasPolicyCells 报告这把 Key 是否有需要新准入逻辑检查的总额度格子。
 func (p *quotaPolicy) hasPolicyCells() bool {
 	return p.access != nil && (len(p.access.AccountPolicyCells()) > 0 || len(p.access.KeyPolicyCells()) > 0)
+}
+
+// hasTenantLimits 报告所属租户是否配置了整租户的额度上限。
+func (p *quotaPolicy) hasTenantLimits() bool {
+	return p.access != nil && len(p.access.TenantPolicyCells()) > 0
+}
+
+// checkTenantLimits 检查整租户的总额度矩阵，位于账号与 Key 的额度检查之上，
+// 该租户下任何 Key 的请求都计入同一份用量。
+func (p *quotaPolicy) checkTenantLimits() *quotaVerdict {
+	if p.access == nil {
+		return nil
+	}
+	cells := p.access.TenantPolicyCells()
+	if len(cells) == 0 {
+		return nil
+	}
+	held := p.inflight.Before(inflight.ScopeTenant)
+	used, err := p.policyUsage().tenantSnapshot()
+	if err != nil {
+		return quotaUsageUnavailableVerdict("tenant", "policy", p.access.TenantID, p.access.TenantID, err)
+	}
+	return policyCellVerdict("tenant", cells, used.Total, held, used.FiveHourWindowStart)
 }
 
 // checkPolicyCells 检查访问策略承载的总额度格子。
@@ -169,10 +218,14 @@ var windowAdjectives = map[quota.Period]string{
 }
 
 func scopeLabel(scope string) string {
-	if scope == "account" {
+	switch scope {
+	case "account":
 		return "Account"
+	case "tenant":
+		return "Tenant"
+	default:
+		return "Key"
 	}
-	return "Key"
 }
 
 func matrixLimitMessage(scope string, metric quota.Metric, window quota.Period, limit, current float64) (code, message string) {

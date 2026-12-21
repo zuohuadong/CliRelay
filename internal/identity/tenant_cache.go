@@ -301,6 +301,7 @@ func (s *Service) loadTenant(ctx context.Context, id string) (Tenant, error) {
 	if expires.Valid {
 		tenant.ExpiresAt = &expires.Time
 	}
+	tenant.QuotaLimits = readTenantQuotaLimits(ctx, s.db, id)
 	tenant.EffectiveStatus = effectiveTenantStatus(tenant, time.Now())
 	return tenant, nil
 }

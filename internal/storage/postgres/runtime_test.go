@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 58 {
-		t.Fatalf("RuntimeMigrations len = %d, want 58", len(migrations))
+	if len(migrations) != 59 {
+		t.Fatalf("RuntimeMigrations len = %d, want 59", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -233,6 +233,18 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 		t.Fatalf("resource grants provider migration = %q: %q", got.Version, got.SQL)
 	} else if strings.Contains(got.SQL, "CREATE TABLE") || strings.Contains(got.SQL, "DROP TABLE") {
 		t.Fatalf("resource grants provider migration must only swap the CHECK: %q", got.SQL)
+	}
+	// Tenant quota limits: a table of their own keyed by tenant, cascading with
+	// the tenant row, and nothing that touches existing tables.
+	if got := migrations[57]; got.Version != "202612040001_ai_account_credits" {
+		t.Fatalf("ai account credits migration = %q", got.Version)
+	}
+	if got := migrations[58]; got.Version != "202612050001_tenant_quota_limits" ||
+		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS tenant_quota_limits") ||
+		!strings.Contains(got.SQL, "REFERENCES tenants(id) ON DELETE CASCADE") {
+		t.Fatalf("tenant quota migration = %q: %q", got.Version, got.SQL)
+	} else if strings.Contains(got.SQL, "ALTER TABLE") || strings.Contains(got.SQL, "UPDATE") || strings.Contains(got.SQL, "DROP") {
+		t.Fatalf("tenant quota migration must only create its own table: %q", got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

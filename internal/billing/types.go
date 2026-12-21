@@ -323,6 +323,13 @@ type OrderSummary struct {
 	FailedCount      int64 `json:"failed_count"`
 }
 
+// MonthlyBill is one tenant's paid/fulfilled billing total for one calendar month.
+type MonthlyBill struct {
+	Month       string `json:"month"`
+	AmountCents int64  `json:"amount_cents"`
+	PaidCount   int64  `json:"paid_count"`
+}
+
 type OrderListResult struct {
 	Items   []Order      `json:"items"`
 	Total   int64        `json:"total"`

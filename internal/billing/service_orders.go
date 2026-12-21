@@ -397,6 +397,11 @@ func (s *Service) ListOrders(ctx context.Context, tenantID string, filter OrderF
 	return s.store.ListOrders(ctx, tenantID, filter)
 }
 
+// TenantMonthlyBills returns each tenant's recent monthly paid billing totals.
+func (s *Service) TenantMonthlyBills(ctx context.Context, tenantIDs []string, months int, now time.Time) (map[string][]MonthlyBill, error) {
+	return s.store.TenantMonthlyBills(ctx, tenantIDs, months, now)
+}
+
 func (s *Service) GetOrderForEndUser(ctx context.Context, tenantID, endUserID, orderNo string, sync bool) (Order, error) {
 	o, err := s.store.GetOrderByNo(ctx, tenantID, orderNo)
 	if err != nil {

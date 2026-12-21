@@ -21,7 +21,9 @@ type Policy struct {
 	// AccountLimits 是账号（模板覆盖后）的总额度矩阵，只对账号下的 Key 有意义。
 	AccountLimits quota.Matrix
 	// KeyLimits 是 Key 的总额度矩阵：账号下的 Key 是子额度，独立 Key 是自身额度。
-	KeyLimits    quota.Matrix
+	KeyLimits quota.Matrix
+	// TenantLimits 是租户级总额度上限，在该租户所有账号与 Key 的额度之外再检查一层。
+	TenantLimits quota.Matrix
 	AccountRules []quota.ModelRule
 	KeyRules     []quota.ModelRule
 	// Routes 是生效的模型路由（账号/模板层；独立 Key 来自它绑定的模板）。
@@ -57,9 +59,17 @@ func (p *Policy) KeyPolicyCells() []quota.Cell {
 	return layout.StripColumnCells(p.KeyLimits).ConfiguredCells()
 }
 
+// TenantPolicyCells 是租户级额度矩阵中需要检查的格子。
+func (p *Policy) TenantPolicyCells() []quota.Cell {
+	if p == nil {
+		return nil
+	}
+	return p.TenantLimits.ConfiguredCells()
+}
+
 // Empty 报告策略是否没有任何需要网关执行的内容。
 func (p *Policy) Empty() bool {
-	return p == nil || (!p.HasModelPolicy() && len(p.AccountPolicyCells()) == 0 && len(p.KeyPolicyCells()) == 0)
+	return p == nil || (!p.HasModelPolicy() && len(p.AccountPolicyCells()) == 0 && len(p.KeyPolicyCells()) == 0 && len(p.TenantPolicyCells()) == 0)
 }
 
 type snapshot struct {

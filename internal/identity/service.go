@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -156,6 +157,9 @@ func (s *Service) Bootstrap(ctx context.Context, initialPassword string) error {
 		ON CONFLICT (id) DO NOTHING
 	`, SystemTenantID); err != nil {
 		return fmt.Errorf("identity: seed system tenant: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, tenantQuotaTableSQL); err != nil {
+		return fmt.Errorf("identity: create tenant quota table: %w", err)
 	}
 
 	for i, permission := range PermissionCatalog {
@@ -470,6 +474,7 @@ func (s *Service) ListTenants(ctx context.Context) ([]Tenant, error) {
 type CreateTenantInput struct {
 	Name, Description, AdminUsername, AdminDisplayName, AdminPassword string
 	ExpiresAt                                                         time.Time
+	QuotaLimits                                                       *quota.Matrix
 }
 
 func (s *Service) CreateTenant(ctx context.Context, actor Principal, input CreateTenantInput) (Tenant, User, error) {
@@ -477,6 +482,14 @@ func (s *Service) CreateTenant(ctx context.Context, actor Principal, input Creat
 	var admin User
 	if !actor.Has("platform.tenants.create") {
 		return tenant, admin, ErrPermissionDenied
+	}
+	var quotaLimits *quota.Matrix
+	if input.QuotaLimits != nil {
+		normalized, err := quota.NormalizeMatrix(*input.QuotaLimits)
+		if err != nil {
+			return tenant, admin, fmt.Errorf("%w: invalid tenant quota: %v", ErrValidation, err)
+		}
+		quotaLimits = &normalized
 	}
 	slug := generatedIdentifier("tenant-")
 	name := strings.TrimSpace(input.Name)
@@ -490,6 +503,11 @@ func (s *Service) CreateTenant(ctx context.Context, actor Principal, input Creat
 		return tenant, admin, err
 	}
 	tenantID, roleID, userID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	if quotaLimits != nil {
+		if err = ensureTenantQuotaTable(ctx, s.db); err != nil {
+			return tenant, admin, err
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return tenant, admin, err
@@ -497,6 +515,11 @@ func (s *Service) CreateTenant(ctx context.Context, actor Principal, input Creat
 	defer func() { _ = tx.Rollback() }()
 	if _, err = tx.ExecContext(ctx, `INSERT INTO tenants (id, slug, name, type, status, expires_at, description, created_by) VALUES (?, ?, ?, 'standard', 'active', ?, ?, ?)`, tenantID, slug, name, input.ExpiresAt.UTC(), strings.TrimSpace(input.Description), actor.User.ID); err != nil {
 		return tenant, admin, err
+	}
+	if quotaLimits != nil {
+		if err = writeTenantQuotaLimitsTx(ctx, tx, tenantID, *quotaLimits); err != nil {
+			return tenant, admin, err
+		}
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO roles (id, tenant_id, code, name, description, scope, system_protected) VALUES (?, ?, 'tenant_admin', 'Tenant Administrator', 'Built-in tenant administrator role.', 'tenant', true)`, roleID, tenantID); err != nil {
 		return tenant, admin, err
@@ -537,6 +560,12 @@ func (s *Service) UpdateTenant(ctx context.Context, actor Principal, id, status 
 }
 
 func (s *Service) UpdateTenantDetails(ctx context.Context, actor Principal, id string, name, description *string, status string, expiresAt *time.Time, accessTTL, refreshTTL *int, version int64) (Tenant, error) {
+	return s.UpdateTenantDetailsWithQuota(ctx, actor, id, name, description, status, expiresAt, accessTTL, refreshTTL, nil, version)
+}
+
+// UpdateTenantDetailsWithQuota updates tenant metadata and, when quotaLimits is
+// non-nil, replaces the tenant-wide quota matrix in the same transaction.
+func (s *Service) UpdateTenantDetailsWithQuota(ctx context.Context, actor Principal, id string, name, description *string, status string, expiresAt *time.Time, accessTTL, refreshTTL *int, quotaLimits *quota.Matrix, version int64) (Tenant, error) {
 	if !actor.Has("platform.tenants.update") {
 		return Tenant{}, ErrPermissionDenied
 	}
@@ -568,6 +597,17 @@ func (s *Service) UpdateTenantDetails(ctx context.Context, actor Principal, id s
 	if refreshTTL != nil && (*refreshTTL < 300 || *refreshTTL > 365*24*3600) {
 		return Tenant{}, fmt.Errorf("%w: refresh_token_ttl_seconds out of range", ErrValidation)
 	}
+	var normalizedQuota *quota.Matrix
+	if quotaLimits != nil {
+		normalized, err := quota.NormalizeMatrix(*quotaLimits)
+		if err != nil {
+			return Tenant{}, fmt.Errorf("%w: invalid tenant quota: %v", ErrValidation, err)
+		}
+		normalizedQuota = &normalized
+		if err = ensureTenantQuotaTable(ctx, s.db); err != nil {
+			return Tenant{}, err
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Tenant{}, err
@@ -584,6 +624,11 @@ func (s *Service) UpdateTenantDetails(ctx context.Context, actor Principal, id s
 	count, _ := res.RowsAffected()
 	if count == 0 {
 		return Tenant{}, ErrVersionConflict
+	}
+	if normalizedQuota != nil {
+		if err = writeTenantQuotaLimitsTx(ctx, tx, id, *normalizedQuota); err != nil {
+			return Tenant{}, err
+		}
 	}
 	if status == "suspended" || status == "disabled" {
 		if _, err = tx.ExecContext(ctx, `UPDATE user_sessions SET revoked_at = now(), revoke_reason = 'tenant_status_changed' WHERE tenant_id = ? AND revoked_at IS NULL`, id); err != nil {

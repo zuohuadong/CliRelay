@@ -577,7 +577,10 @@ func touchFiveHourWindowAnchorsTx(tx usageWriteTx, ev rollupEvent) error {
 	if err := touchFiveHourWindowAnchorTx(tx, ev.TenantID, periodResetSubjectAPIKey, ev.APIKeyID, at); err != nil {
 		return err
 	}
-	return touchFiveHourWindowAnchorTx(tx, ev.TenantID, periodResetSubjectEndUser, ev.EndUserID, at)
+	if err := touchFiveHourWindowAnchorTx(tx, ev.TenantID, periodResetSubjectEndUser, ev.EndUserID, at); err != nil {
+		return err
+	}
+	return touchFiveHourWindowAnchorTx(tx, ev.TenantID, periodResetSubjectTenant, normalizeTenantID(ev.TenantID), at)
 }
 
 // cleanupExpiredUsageRollupBuckets prunes minute/hour/day buckets past retention.

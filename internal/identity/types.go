@@ -1,6 +1,10 @@
 package identity
 
-import "time"
+import (
+	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
+)
 
 const (
 	SystemTenantID = "00000000-0000-0000-0000-000000000001"
@@ -19,9 +23,26 @@ type Tenant struct {
 	Description            string     `json:"description"`
 	AccessTokenTTLSeconds  int        `json:"access_token_ttl_seconds"`
 	RefreshTokenTTLSeconds int        `json:"refresh_token_ttl_seconds"`
-	CreatedAt              time.Time  `json:"created_at"`
-	UpdatedAt              time.Time  `json:"updated_at"`
-	Version                int64      `json:"version"`
+	// QuotaLimits is the tenant-wide ceiling enforced across every request of
+	// the tenant, on top of each account and API key's own limits. The zero
+	// matrix means unlimited.
+	QuotaLimits quota.Matrix `json:"quota_limits"`
+	// QuotaUsage is filled by management list responses with the tenant's
+	// current usage matrix; internal tenant lookups leave it zero.
+	QuotaUsage quota.Matrix `json:"quota_usage"`
+	// MonthlyBilling is filled by management list responses with the tenant's
+	// recent monthly paid billing totals, newest month first.
+	MonthlyBilling []TenantMonthlyBill `json:"monthly_billing,omitempty"`
+	CreatedAt      time.Time           `json:"created_at"`
+	UpdatedAt      time.Time           `json:"updated_at"`
+	Version        int64               `json:"version"`
+}
+
+// TenantMonthlyBill is one calendar month's paid billing total for a tenant.
+type TenantMonthlyBill struct {
+	Month       string `json:"month"`
+	AmountCents int64  `json:"amount_cents"`
+	PaidCount   int64  `json:"paid_count"`
 }
 
 type User struct {

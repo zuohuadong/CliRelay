@@ -328,6 +328,7 @@ func initializeRuntimeDataStack(cfg *config.Config, configPath string, loc *time
 	middleware.InitQuotaEndUserUsageFuncs(usage.CountTodayByEndUser, usage.CountTotalByEndUser, usage.QueryTotalCostByEndUser, usage.QueryTodayCostByEndUser)
 	middleware.InitQuotaPeriodUsageFuncs(usage.QueryPeriodSpendingByAPIKeyIDForTenant, usage.QueryPeriodSpendingByEndUserForTenant)
 	middleware.InitQuotaSnapshotFuncs(usage.QueryEndUserQuotaUsageSnapshot, usage.QueryAPIKeyQuotaUsageSnapshot)
+	middleware.InitTenantQuotaSnapshotFunc(usage.QueryTenantQuotaUsageSnapshot)
 	// Key-limit refusals tell the client when the day, week or month window ends.
 	middleware.InitQuotaPeriodResetFunc(usage.PeriodResetAt)
 	// Admitted requests hold a reservation on their budgets until their usage

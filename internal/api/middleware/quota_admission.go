@@ -131,7 +131,7 @@ func subscriptionExpiredVerdict(scope string, expiredAt time.Time) *quotaVerdict
 func (p *quotaPolicy) hasLimits() bool {
 	return p.dailyLimit > 0 || p.totalQuota > 0 || p.concurrencyLimit > 0 || p.rpmLimit > 0 || p.tpmLimit > 0 ||
 		p.spendingLimit > 0 || p.dailySpendingLimit > 0 || hasPeriodLimits(p.accountPeriod) || hasPeriodLimits(p.keyPeriod) ||
-		!p.accountExpiresAt.IsZero() || !p.keyExpiresAt.IsZero() || p.hasPolicyCells()
+		!p.accountExpiresAt.IsZero() || !p.keyExpiresAt.IsZero() || p.hasPolicyCells() || p.hasTenantLimits()
 }
 
 // hasModelRules reports per-model rules, which the model policy middleware
@@ -210,6 +210,9 @@ func (p *quotaPolicy) reserve() *inflight.Reservation {
 	}
 	if p.endUserID != "" {
 		owner.Account = inflight.AccountName(p.endUserID)
+	}
+	if p.tenantID != "" {
+		owner.Tenant = inflight.TenantName(p.tenantID)
 	}
 	p.inflight = quotaLedger.Reserve(p.requestID, owner)
 	return p.inflight
@@ -372,6 +375,9 @@ func (p *quotaPolicy) checkBudgets() *quotaVerdict {
 		if verdict := configuredPeriodVerdict("key", p.keyPeriod, used, held); verdict != nil {
 			return verdict
 		}
+	}
+	if verdict := p.checkTenantLimits(); verdict != nil {
+		return verdict
 	}
 	return p.checkPolicyCells()
 }

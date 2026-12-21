@@ -386,6 +386,11 @@ func (s *Server) reloadTenants(_ context.Context, events []cluster.ConfigEvent) 
 	if manager := s.coreManager(); manager != nil && cfg != nil {
 		internalserviceapp.ApplyTenantRuntimeConfigs(cfg, manager)
 	}
+	// A tenant change can also replace its quota matrix, which is baked into
+	// each API key's published access policy; rebuild that snapshot too.
+	if err := s.reloadAccessProviders(); err != nil {
+		return err
+	}
 	// The tenant access check serves cached rows for up to 15 s; drop them so
 	// a tenant suspended or expired on another node is refused here at once.
 	invalidateTenantCaches(events)

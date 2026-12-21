@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -376,4 +377,127 @@ func (s *Store) OrderStats(ctx context.Context, tenantID, endUserID string) (Ord
 		}
 	}
 	return summary, rows.Err()
+}
+
+// TenantMonthlyBills aggregates paid/fulfilled orders by tenant and calendar
+// month, returning up to months months (including the current month, even when
+// its total is zero). Months are ordered newest first. The tenant list uses
+// this in one query instead of calling OrderStats once per tenant.
+func (s *Store) TenantMonthlyBills(ctx context.Context, tenantIDs []string, months int, now time.Time) (map[string][]MonthlyBill, error) {
+	out := make(map[string][]MonthlyBill)
+	if !s.usable() {
+		return out, ErrUnavailable
+	}
+	clean := make([]string, 0, len(tenantIDs))
+	seen := make(map[string]struct{}, len(tenantIDs))
+	for _, id := range tenantIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		clean = append(clean, id)
+	}
+	if len(clean) == 0 {
+		return out, nil
+	}
+	if months <= 0 {
+		months = 6
+	}
+	if months > 24 {
+		months = 24
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	location := now.Location()
+	localNow := now.In(location)
+	currentMonth := time.Date(localNow.Year(), localNow.Month(), 1, 0, 0, 0, 0, location)
+	startMonth := currentMonth.AddDate(0, -(months - 1), 0)
+
+	byTenant := make(map[string]map[string]*MonthlyBill, len(clean))
+	const chunkSize = 500
+	for start := 0; start < len(clean); start += chunkSize {
+		end := start + chunkSize
+		if end > len(clean) {
+			end = len(clean)
+		}
+		chunk := clean[start:end]
+		placeholders := strings.TrimRight(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, 0, len(chunk)+2)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		args = append(args, string(OrderStatusPaid), string(OrderStatusFulfilled))
+		rows, err := s.db.QueryContext(ctx, `
+			SELECT tenant_id, amount_cents, paid_at, created_at
+			  FROM billing_orders
+			 WHERE tenant_id IN (`+placeholders+`) AND status IN (?, ?)
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var tenantID string
+			var amount int64
+			var rawPaid, rawCreated any
+			if err := rows.Scan(&tenantID, &amount, &rawPaid, &rawCreated); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			ts, ok := parseAnyTime(rawPaid)
+			if !ok {
+				ts, ok = parseAnyTime(rawCreated)
+			}
+			if !ok {
+				continue
+			}
+			local := ts.In(location)
+			if local.Before(startMonth) {
+				continue
+			}
+			month := local.Format("2006-01")
+			if month > currentMonth.Format("2006-01") {
+				continue
+			}
+			buckets := byTenant[tenantID]
+			if buckets == nil {
+				buckets = map[string]*MonthlyBill{}
+				byTenant[tenantID] = buckets
+			}
+			bill := buckets[month]
+			if bill == nil {
+				bill = &MonthlyBill{Month: month}
+				buckets[month] = bill
+			}
+			bill.AmountCents += amount
+			bill.PaidCount++
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+
+	currentKey := currentMonth.Format("2006-01")
+	for _, tenantID := range clean {
+		buckets := byTenant[tenantID]
+		if buckets == nil {
+			buckets = map[string]*MonthlyBill{}
+		}
+		if _, ok := buckets[currentKey]; !ok {
+			buckets[currentKey] = &MonthlyBill{Month: currentKey}
+		}
+		bills := make([]MonthlyBill, 0, len(buckets))
+		for _, bill := range buckets {
+			bills = append(bills, *bill)
+		}
+		sort.Slice(bills, func(i, j int) bool { return bills[i].Month > bills[j].Month })
+		out[tenantID] = bills
+	}
+	return out, nil
 }

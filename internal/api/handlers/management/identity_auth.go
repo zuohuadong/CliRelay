@@ -11,7 +11,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
+	log "github.com/sirupsen/logrus"
 )
 
 const managementPrincipalKey = "managementPrincipal"
@@ -280,18 +282,52 @@ func (h *Handler) GetTenants(c *gin.Context) {
 		writeInternalError(c, "获取租户列表", err)
 		return
 	}
+	if len(items) > 0 {
+		ids := make([]string, 0, len(items))
+		for i := range items {
+			ids = append(ids, items[i].ID)
+		}
+		snapshots, usageErr := usage.QueryTenantQuotaUsageSnapshotsAt(ids, time.Now())
+		if usageErr != nil {
+			log.WithError(usageErr).Warn("management: read tenant quota usage for tenant list")
+		} else {
+			for i := range items {
+				if snapshot, ok := snapshots[items[i].ID]; ok {
+					items[i].QuotaUsage = snapshot.Total
+				}
+			}
+		}
+		if svc := h.billingService(); svc != nil {
+			bills, billErr := svc.TenantMonthlyBills(c.Request.Context(), ids, 6, time.Now())
+			if billErr != nil {
+				log.WithError(billErr).Warn("management: read tenant monthly billing for tenant list")
+			} else {
+				for i := range items {
+					if rows := bills[items[i].ID]; len(rows) > 0 {
+						items[i].MonthlyBilling = make([]identity.TenantMonthlyBill, 0, len(rows))
+						for _, row := range rows {
+							items[i].MonthlyBilling = append(items[i].MonthlyBilling, identity.TenantMonthlyBill{
+								Month: row.Month, AmountCents: row.AmountCents, PaidCount: row.PaidCount,
+							})
+						}
+					}
+				}
+			}
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
 func (h *Handler) PostTenant(c *gin.Context) {
 	principal, _ := principalFromContext(c)
 	var body struct {
-		Name             string    `json:"name"`
-		Description      string    `json:"description"`
-		ExpiresAt        time.Time `json:"expires_at"`
-		AdminUsername    string    `json:"admin_username"`
-		AdminDisplayName string    `json:"admin_display_name"`
-		AdminPassword    string    `json:"admin_password"`
+		Name             string        `json:"name"`
+		Description      string        `json:"description"`
+		ExpiresAt        time.Time     `json:"expires_at"`
+		AdminUsername    string        `json:"admin_username"`
+		AdminDisplayName string        `json:"admin_display_name"`
+		AdminPassword    string        `json:"admin_password"`
+		QuotaLimits      *quota.Matrix `json:"quota_limits"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		writeInvalidBodyError(c, err)
@@ -300,6 +336,7 @@ func (h *Handler) PostTenant(c *gin.Context) {
 	tenant, admin, err := h.identity().CreateTenant(c.Request.Context(), principal, identity.CreateTenantInput{
 		Name: body.Name, Description: body.Description, ExpiresAt: body.ExpiresAt,
 		AdminUsername: body.AdminUsername, AdminDisplayName: body.AdminDisplayName, AdminPassword: body.AdminPassword,
+		QuotaLimits: body.QuotaLimits,
 	})
 	if err != nil {
 		identityError(c, err)
@@ -315,22 +352,29 @@ func (h *Handler) PostTenant(c *gin.Context) {
 func (h *Handler) PatchTenant(c *gin.Context) {
 	principal, _ := principalFromContext(c)
 	var body struct {
-		Name                   *string    `json:"name"`
-		Description            *string    `json:"description"`
-		Status                 string     `json:"status"`
-		ExpiresAt              *time.Time `json:"expires_at"`
-		AccessTokenTTLSeconds  *int       `json:"access_token_ttl_seconds"`
-		RefreshTokenTTLSeconds *int       `json:"refresh_token_ttl_seconds"`
-		Version                int64      `json:"version"`
+		Name                   *string       `json:"name"`
+		Description            *string       `json:"description"`
+		Status                 string        `json:"status"`
+		ExpiresAt              *time.Time    `json:"expires_at"`
+		AccessTokenTTLSeconds  *int          `json:"access_token_ttl_seconds"`
+		RefreshTokenTTLSeconds *int          `json:"refresh_token_ttl_seconds"`
+		QuotaLimits            *quota.Matrix `json:"quota_limits"`
+		Version                int64         `json:"version"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		writeInvalidBodyError(c, err)
 		return
 	}
-	tenant, err := h.identity().UpdateTenantDetails(c.Request.Context(), principal, c.Param("id"), body.Name, body.Description, body.Status, body.ExpiresAt, body.AccessTokenTTLSeconds, body.RefreshTokenTTLSeconds, body.Version)
+	tenant, err := h.identity().UpdateTenantDetailsWithQuota(c.Request.Context(), principal, c.Param("id"), body.Name, body.Description, body.Status, body.ExpiresAt, body.AccessTokenTTLSeconds, body.RefreshTokenTTLSeconds, body.QuotaLimits, body.Version)
 	if err != nil {
 		identityError(c, err)
 		return
+	}
+	if body.QuotaLimits != nil {
+		if err = h.refreshAPIKeyCache(); err != nil {
+			writeInternalError(c, "刷新租户额度运行时缓存", err)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, tenant)
 }

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -358,24 +359,53 @@ func (s selectorService) pickLocked(
 	// handlers.statusForUnclassifiedError), and the model belongs in the log so
 	// the operator can see which pool is empty instead of reading "no auth".
 	log.Warnf("auth: no selectable credential for model %s; every serving credential is cooling down, disabled or saturated (%s)",
-		scope.modelKey, s.describeParkedCandidates(scope, tried))
+		scope.modelKey, s.describeParkedCandidates(scope, tried, includeCandidate, registryRef))
 	return nil, "", &Error{Code: "auth_not_found", Message: "no auth available"}
 }
 
-// describeParkedCandidates names why each credential the manager holds was not
-// selectable. The generic line cannot be told apart from a model parked by its
-// own state, a saturated account, or a credential-level cooldown, and the answer
-// decides what an operator does next: wait, raise a limit, or clear a cooldown.
-func (s selectorService) describeParkedCandidates(scope selectionScope, tried map[string]struct{}) string {
+// describeParkedCandidates names why each credential in the request's scope was
+// not selectable. The generic line cannot be told apart from a model parked by
+// its own state, a saturated account, or a credential-level cooldown, and the
+// answer decides what an operator does next: wait, raise a limit, or clear a
+// cooldown. Credentials outside the tenant's scope are skipped: listing them as
+// "eligible-but-not-picked" made a tenant with no serving credential look like
+// one whose healthy accounts were mysteriously skipped.
+func (s selectorService) describeParkedCandidates(scope selectionScope, tried map[string]struct{}, includeCandidate func(*Auth) bool, registryRef ModelRegistry) string {
 	now := time.Now()
 	parts := make([]string, 0, 8)
+	unsupported := make([]string, 0, 4)
+	seen := make(map[string]struct{})
 	for _, candidate := range s.manager.auths {
 		if candidate == nil {
+			continue
+		}
+		if _, dup := seen[candidate.ID]; dup {
+			continue
+		}
+		seen[candidate.ID] = struct{}{}
+		if !authUsableByTenant(candidate, scope.tenantID, scope.grants) {
+			continue
+		}
+		if includeCandidate != nil && !includeCandidate(candidate) {
+			continue
+		}
+		if !authAllowedByChannels(candidate, scope.allowedChannels) || !authAllowedByGroups(scope.cfg, candidate, scope.allowedGroups) {
+			continue
+		}
+		if _, frozen := scope.frozenNotice(candidate); frozen {
 			continue
 		}
 		label := candidate.ID
 		if i := strings.LastIndex(label, "/"); i >= 0 {
 			label = label[i+1:]
+		}
+		if scope.modelKey != "" && !candidateServesModel(registryRef, candidate, scope.modelKey) {
+			if candidate.Disabled || candidate.Status == StatusDisabled {
+				parts = append(parts, label+"=disabled")
+			} else {
+				unsupported = append(unsupported, label+"=model-unsupported")
+			}
+			continue
 		}
 		if candidate.Disabled || candidate.Status == StatusDisabled {
 			parts = append(parts, label+"=disabled")
@@ -385,6 +415,8 @@ func (s selectorService) describeParkedCandidates(scope selectionScope, tried ma
 		if !block.blocked {
 			if _, used := tried[candidate.ID]; used {
 				parts = append(parts, label+"=tried")
+			} else if s.manager.concurrencyLimiter != nil && s.manager.concurrencyLimiter.saturated(candidate) {
+				parts = append(parts, label+"=saturated")
 			} else {
 				parts = append(parts, label+"=eligible-but-not-picked")
 			}
@@ -405,12 +437,15 @@ func (s selectorService) describeParkedCandidates(scope selectionScope, tried ma
 			detail += fmt.Sprintf(" http=%d code=%s", block.lastErr.HTTPStatus, block.lastErr.Code)
 		}
 		parts = append(parts, label+"="+detail)
-		if len(parts) >= 8 {
-			break
-		}
 	}
+	sort.Strings(parts)
+	sort.Strings(unsupported)
+	parts = append(parts, unsupported...)
 	if len(parts) == 0 {
 		return "no credentials in scope"
+	}
+	if len(parts) > 8 {
+		parts = parts[:8]
 	}
 	return strings.Join(parts, ", ")
 }

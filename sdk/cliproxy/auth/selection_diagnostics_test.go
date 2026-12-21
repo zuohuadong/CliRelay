@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -364,5 +365,89 @@ func TestFrozenGroupPointsAtFollowingUpstreamForAListedModel(t *testing.T) {
 	}
 	if strings.Contains(selectionErr.Message, "follow-upstream-models") {
 		t.Fatalf("following upstream would not admit an unlisted model, yet the message says it would: %q", selectionErr.Message)
+	}
+}
+
+// TestModelNotServedByTenantCredentialReportsMissingModel reproduces the
+// 029555 incident: the tenant had its own devin credential, the model
+// gpt-6.3-astra lived only on an unshared system codex credential, and every
+// request answered 503 "no auth available" with a log claiming healthy
+// credentials were skipped. The request is a model-not-served 404, and sharing
+// the system credential makes it routable.
+func TestModelNotServedByTenantCredentialReportsMissingModel(t *testing.T) {
+	manager := NewManager(nil, &FillFirstSelector{}, nil)
+	manager.SetConfig(&internalconfig.Config{})
+	manager.RegisterExecutor(&stubExecutor{id: "codex"})
+	manager.RegisterExecutorForTenant(sharedTestTenantA, &stubExecutor{id: "devin"})
+
+	if _, err := manager.Register(context.Background(), &Auth{
+		ID: "system-codex", TenantID: defaultTenantID, Provider: "codex", Status: StatusActive,
+	}); err != nil {
+		t.Fatalf("register system codex: %v", err)
+	}
+	if _, err := manager.Register(context.Background(), &Auth{
+		ID: "tenant-a-devin", TenantID: sharedTestTenantA, Provider: "devin", Status: StatusActive,
+	}); err != nil {
+		t.Fatalf("register tenant devin: %v", err)
+	}
+	manager.SetModelRegistry(&scopedModelRegistry{byClient: map[string][]string{
+		"system-codex":   {"gpt-6.3-astra"},
+		"tenant-a-devin": {"gpt-6-astra"},
+	}})
+
+	opts := tenantOptions(sharedTestTenantA)
+	_, _, _, err := manager.pickNextMixed(
+		context.Background(),
+		[]string{"codex", "devin"},
+		"gpt-6.3-astra",
+		opts,
+		map[string]struct{}{},
+	)
+	if err == nil {
+		t.Fatal("a model served only by an unshared credential must not be selectable")
+	}
+	selectionErr, ok := err.(*Error)
+	if !ok {
+		t.Fatalf("error type = %T, want *Error", err)
+	}
+	if selectionErr.Code != "model_not_served" {
+		t.Fatalf("code = %q, want model_not_served (message: %s)", selectionErr.Code, selectionErr.Message)
+	}
+	if selectionErr.HTTPStatus != http.StatusNotFound {
+		t.Fatalf("http status = %d, want 404", selectionErr.HTTPStatus)
+	}
+	if !strings.Contains(selectionErr.Message, "gpt-6.3-astra") {
+		t.Fatalf("message does not name the model: %q", selectionErr.Message)
+	}
+
+	// The parked-candidate description must only mention credentials in the
+	// tenant's scope: listing the unshared system credential as
+	// "eligible-but-not-picked" was what made the incident look like a
+	// scheduling bug.
+	scope := newSelectionScope(manager.currentRuntimeConfigForTenant(sharedTestTenantA), "gpt-6.3-astra", opts.Metadata)
+	scope.grants = manager.sharedGrantIndex()
+	described := newSelectorService(manager).describeParkedCandidates(scope, map[string]struct{}{}, nil, manager.modelRegistry)
+	if strings.Contains(described, "system-codex") {
+		t.Fatalf("description leaked an out-of-tenant credential: %s", described)
+	}
+	if !strings.Contains(described, "tenant-a-devin=model-unsupported") {
+		t.Fatalf("description does not explain the tenant credential cannot serve the model: %s", described)
+	}
+
+	// Sharing the system credential is the operational fix; the same request
+	// then selects it on the owner's executor.
+	manager.SetSharedAuthGrants(map[string][]string{"system-codex": {"*"}})
+	auth, _, _, err := manager.pickNextMixed(
+		context.Background(),
+		[]string{"codex", "devin"},
+		"gpt-6.3-astra",
+		opts,
+		map[string]struct{}{},
+	)
+	if err != nil {
+		t.Fatalf("shared credential must serve the model: %v", err)
+	}
+	if auth == nil || auth.ID != "system-codex" {
+		t.Fatalf("picked %#v, want system-codex", auth)
 	}
 }

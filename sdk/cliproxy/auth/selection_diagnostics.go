@@ -2,6 +2,7 @@ package auth
 
 import (
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -131,33 +132,47 @@ func (s selectorService) diagnoseEmptyCandidates(
 		return nil
 	}
 
+	// The tenant has enabled credentials, but none of them serves the requested
+	// model. Calling this "cooling down, disabled or saturated" sent operators
+	// chasing credential health while the real answer was that the model lived
+	// in another tenant's credential pool (or was never registered here). It is
+	// a client-visible model problem, not a transient credential failure.
+	if !rejection.sawServingCandidate {
+		return &Error{
+			Code: "model_not_served",
+			Message: fmt.Sprintf(
+				"model %q is not served by any credential available to this tenant; use a model the tenant can serve (see GET /v1/models) or share a credential that serves it",
+				scope.modelKey,
+			),
+			HTTPStatus: http.StatusNotFound,
+		}
+	}
+
 	// A credential that serves the model exists but the caller may not reach it.
 	// This is the case the generic message hid worst: the panel lists the account,
 	// the model panel lists the model, and the request still says "no auth".
-	if rejection.sawServingCandidate {
-		// A freeze comes first: the frozen credentials are ones the caller could
-		// reach, so the freeze is what stands between the caller and the model,
-		// and its notice is what the caller has to read.
-		if len(rejection.frozenNotices) > 0 {
-			return providerAccessFrozenError(rejection.frozenNotices)
+	// A freeze comes first: the frozen credentials are ones the caller could
+	// reach, so the freeze is what stands between the caller and the model,
+	// and its notice is what the caller has to read.
+	if len(rejection.frozenNotices) > 0 {
+		return providerAccessFrozenError(rejection.frozenNotices)
+	}
+	if rejection.servingBlockedByGroups {
+		return &Error{
+			Code: "model_outside_allowed_channel_groups",
+			Message: fmt.Sprintf(
+				"model %q is served by credentials in channel group %s, which this credential may not use (allowed: %s); add a serving group to the allowed channel groups, or move a serving account into an allowed one",
+				scope.modelKey, describeScopeNames(rejection.servingGroups), describeScopeNames(scope.allowedGroups),
+			),
 		}
-		if rejection.servingBlockedByGroups {
-			return &Error{
-				Code: "model_outside_allowed_channel_groups",
-				Message: fmt.Sprintf(
-					"model %q is served by credentials in channel group %s, which this credential may not use (allowed: %s); add a serving group to the allowed channel groups, or move a serving account into an allowed one",
-					scope.modelKey, describeScopeNames(rejection.servingGroups), describeScopeNames(scope.allowedGroups),
-				),
-			}
-		}
-		if rejection.servingBlockedByChannels {
-			return &Error{
-				Code: "model_outside_allowed_channels",
-				Message: fmt.Sprintf(
-					"model %q is served only by credentials outside the channels this credential may use (%s); widen the allowed channels or use an account in one of them",
-					scope.modelKey, describeScopeNames(scope.allowedChannels),
-				),
-			}
+	}
+	if rejection.servingBlockedByChannels {
+		return &Error{
+			Code: "model_outside_allowed_channels",
+			Message: fmt.Sprintf(
+				"model %q is served only by credentials outside the channels this credential may use (%s); widen the allowed channels or use an account in one of them",
+				scope.modelKey, describeScopeNames(scope.allowedChannels),
+			),
 		}
 	}
 
